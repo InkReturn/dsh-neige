@@ -1,0 +1,20 @@
+# 依赖与构建/测试产物
+node_modules/
+test-results/
+*.tmp.*
+*.log
+.DS_Store
+Thumbs.db
+
+# 本地运行指针与临时文件
+.neige-secretary.json
+
+# 历史交互原型、视觉回归截图与过程评审稿（仅本地留档，不入开源仓）
+_archive/
+assets/icon-gen/
+docs/aegis/
+prototype-v3/
+prototype-v4/
+neige-panel-prototype-*.html
+*REVIEW*.md
+TODO.md

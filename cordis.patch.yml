@@ -1,0 +1,5 @@
+- insert:
+    - id: neige
+      name: '@local/dsh-neige'
+      config:
+        ledgerPath: !!js dshHomePath('neige-ledger.json')

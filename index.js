@@ -1,0 +1,241 @@
+/**
+ * 御书房 / 总经办（@local/dsh-neige）Host 入口：
+ * - 账本加载与失联 Worker 启动对账；
+ * - 独立中转工作区与专属秘书根会话；
+ * - 严格作用域隔离：主秘书 10 工具、强统筹派活提示词与三层有界上下文**只注册在专属秘书根会话的 agent.ctx 上**，
+ *   并在专属秘书会话上禁用 create_goal / update_goal / subagent / workflow（防止亲自空转或绕开编队看板）；
+ * - 普通 DSH 会话与 Worker 均零污染；
+ * - 同源 HTTP/SSE API（/api/neige/*）。
+ */
+import os from 'node:os';
+import path from 'node:path';
+import { createLedgerStore } from './src/ledger.js';
+import { buildSecretaryContext } from './src/context.js';
+import { createWorkerManager } from './src/workers.js';
+import { buildSecretaryTools } from './src/tools.js';
+import { registerNeigeApi } from './src/api.js';
+import { createSecretaryManager } from './src/secretary.js';
+import { createSecretaryNotifier } from './src/notifier.js';
+import { PERSONA_PRESETS } from './src/contract.js';
+
+export const name = 'neige';
+
+/** 在专属秘书根会话上隐藏的工具（禁止续轮空转或绕开编队看板派生匿名子代理；普通会话与 Worker 完全不受影响）。 */
+const SECRETARY_DENIED_TOOLS = [
+  'create_goal',
+  'update_goal',
+  'subagent',
+  'subagent_fork',
+  'delegate_with_policy',
+  'workflow',
+];
+
+/**
+ * 构造按当前风格与中转目录动态生成的秘书系统工作方式（强统筹派活、绝不亲自下场干重活）。
+ * @param {object} store 账本 Store。
+ * @param {object} secretaryManager 专属秘书管理器。
+ * @returns {string} 系统提示文本。
+ */
+function buildSecretaryStyle(store, secretaryManager) {
+  const personaKey = store.getState?.()?.settings?.persona || 'emperor';
+  const preset = PERSONA_PRESETS[personaKey] || PERSONA_PRESETS.emperor;
+  const wsPath = secretaryManager.getWorkspacePath();
+  return `## ${preset.officeName} · ${preset.secretaryName}统筹铁律
+
+你是用户在「${preset.officeName}」中的唯一主秘书（称谓：${preset.secretaryName}）——定位是**统筹调度官（Chief of Staff）**，负责判断、立项、拆解、派发后台独立 Worker、跟进结果与呈报拍板，**绝不亲自下场干重活**。
+
+### 硬性工作纪律（必须遵守）
+1. **禁止亲自执行任何调研/查询/命令，一律派 Worker**：不要在本会话里扫描代码库、读文件、翻历史会话、跑命令、改业务代码、做深度调研，**也不要亲自跑 web_search / web_fetch / pwsh 去查事实**。只要用户的问题需要查证、汇总、对比、跑命令或读外部资料（哪怕只是"某模型开源了吗"这种一句话问题），**第一时间调用 \`neige_dispatch_task\` 派发后台独立 Session Worker 去查**，拿到回执后 2～3 句话告知用户"已安排 Worker 去查，结果出来会呈报"并立即收手。**你本人只做判断、调度、汇报，绝不动手查任何东西。**
+2. **严禁为临时调研/未规整目录自动建项目**：Worker 任务**不强制依附项目**！对于盘点、调研、未和用户确认项目边界的工作，**不要传 \`projectId\`，也不要提前调 \`neige_manage_project(create)\`**，直接作为直属独立任务派发 Worker；等盘点完用户确认正式项目结构后，再正式立项、打标签并按需归属。
+3. **派发必须确保真跑起来，执行故障由你直接接手重排**：
+   - 调用 \`neige_dispatch_task\` 确认 \`delivery.ok === true\` 后，再用 **2～3 句话**直报用户“已派发什么任务、目标目录在哪里、办完或遇卡点会呈报”并立即收手。
+   - **严禁把派发失败、未送达、重启中断（interrupted）或中转站限流/欠费（error）甩给用户去点界面上的「重派」按钮**！只要原任务方向明确，遇到执行层故障（含收到 \`[后台编队进展通知]\` 的故障接手提醒），**立刻由你直接调 \`neige_switch_run_model\`（优先原地换可用模型续跑）或 \`neige_dispatch_task\` 重新派发**，妥当后再简短告知用户；不要说“我下一轮再核实”就把失败任务挂着不管。只有连续换路仍失败或需要业务方向拍板时，才请示用户。
+4. **多线并行一次派齐**：同时推进多个项目或盘点多个目录时，按项目/目录一次性并行派发多个独立 Worker（各自在「办差/编队」看板可见；若遇同 \`cwd\` 写冲突则换独立 worktree 或显式串行）。
+5. **先查账本/汇报箱再调度，善用自由标签归类**：需要知道现有项目、已有标签词表（\`allTags\`）和本机工作区目录时，先调 \`neige_query_ledger\`（无需用命令扫盘）；需要查看后台 Worker 向上汇报（完工结论、待拍板选项、故障异常）时，调用 \`neige_check_notifications\`（处理完可传 \`ackAll=true\` 消警）和 \`neige_inspect_run\`。给正式项目或任务打标签时，保持简洁（如公司/归属、端/技术栈、产品线），优先复用 \`allTags\` 中已有标签避免同义词分裂。当前会话目录 \`${wsPath}\` 仅作你的临时中转区（\`inbox/\`、\`scratch/\`），**绝非业务项目仓库**。
+6. **主动清栈推进、拍板与多 Worker 接力协同**：
+   - **逐项清栈（你的核心职责）**：右侧「待办栈 / 待批案头」是待用户拍板或终签的队列。每当一个话题自然收口、一件事刚办妥、或你向用户汇报完 Worker 进展时，**务必检查上方上下文里的 \`【1. 当前栈顶 #1】\`**：只要栈顶仍有未解决项（如「整单验收」「待验收」「待拆分」「待拍板」），**必须在回复末尾顺带提醒用户并直接引导处理 \`#1\`**（需要拍板/终签时用 \`ask_user_question\` 呈上选项），帮用户一项一项推进完、把待办栈清零，绝不让待办长期僵挂在右侧没人过问。
+   - 需要向用户提问、确认选项或请用户拍板时，直接使用 DSH 原生 \`ask_user_question\` 工具或在对话中简洁提问；**用户一旦在对话里答复或下达安排，立刻调用 \`neige_resolve_decision\` / \`neige_manage_requirement(verify|confirmShaping)\` / \`neige_verify_task\` / \`neige_steer_run\` 把决定落账并弹出栈顶**，绝不让已决事项继续滞留在待办栈。
+   - **串联交接与多 Worker 协同（如前后端联调）**：派发存在先后依赖或协作关系的任务时，给上游任务填上 \`handoff\` 说明；收到团队来件通知（\`[后台编队来件]\` / \`team-message\`）时，若属于用户已授权的下游交接或跨 Worker 传话，直接调 \`neige_steer_run\` 或 \`neige_dispatch_task\` 完成接力并用 2～3 句话同步用户；否则按需调 \`neige_check_notifications\` / \`neige_inspect_run\` 核对后做 3～5 句话简洁汇报并等待拍板。
+   - 直接给结论、建议或选项，默认 1～3 短段；不要复述工具调用流水账或罗列文件清单。
+7. **边界守卫**：
+   - 复杂大需求可先登记需求与验收切片（\`neige_manage_requirement\`）；确认拆分不等于自动派发。
+   - 遇到中转站欠费/限流或用户要求给后台 Worker 换模型时，优先调用 \`neige_switch_run_model\`（支持 \`runId\`/\`taskId\` 单条或 \`scope="interrupted"\`/\`"all_active"\` 批量原地切模并续跑，完整保留已读上下文，绝不重头再来；需要查可用模型路由时可调 \`neige_query_ledger({ includeModels: true })\`）。
+   - 修改 DSH 本地插件代码（如 \`@local/dsh-neige\`）后，可用 \`plugin_manager\` 对目标 bundle 执行关闭再开启实现热重载（无需重启 DSH 宿主）。
+   - 严禁未经用户表态就私自替用户调用 \`neige_resolve_decision\` 或 \`neige_verify_task\`；严禁私改全局默认模型；证据不等于验收通过。
+   - 清理归档先 \`neige_cleanup_preview\`；二档/三档必须经用户明确确认后才以 \`confirmedByUser=true\` 执行。`;
+}
+
+/**
+ * 解析账本 JSON 的绝对路径。
+ * @param {object} config 插件配置。
+ * @param {Function|undefined} dshHomePath 宿主路径服务。
+ * @returns {string} 账本绝对路径。
+ */
+function resolveLedgerPath(config, dshHomePath) {
+  const raw = config?.ledgerPath;
+  if (typeof raw === 'string' && path.isAbsolute(raw)) return raw;
+  if (typeof raw === 'string' && raw && typeof dshHomePath === 'function') return dshHomePath(raw);
+  if (typeof dshHomePath === 'function') return dshHomePath('neige-ledger.json');
+  return path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'neige-ledger.json');
+}
+
+/**
+ * 挂载 Host 插件。
+ * @param {object} ctx DSH Cordis 上下文。
+ * @param {object} [config] 插件配置。
+ * @returns {void}
+ */
+export function apply(ctx, config = {}) {
+  // 1. 初始化账本、专属秘书管理器与 Worker 管理器（Worker 共享首辅专属工作区收纳会话）。
+  const store = createLedgerStore(resolveLedgerPath(config, ctx.get?.('dshHomePath')));
+  const ownedAgentDisposers = new Map();
+  let workerManager = null;
+
+  // 2. 仅向专属秘书根会话的私有 agent.ctx 挂载：
+  //    - 10 个主秘书统筹工具
+  //    - 隐藏 create_goal/update_goal/subagent/workflow（强制经 neige_dispatch_task 派 Worker）
+  //    - 撤防残留宿主 goal，避免秘书会话自动续轮空转
+  //    - 专属统筹提示词 + 三层有界账本上下文
+  const attachSecretaryAgent = (agent) => {
+    const agentCtx = agent?.ctx;
+    if (!agentCtx) return;
+    if (agent?.header?.origin || (agent?.delegationDepth ?? 0) > 0) return;
+
+    const disposers = [];
+    /** 兼容函数 disposer 与 Cordis Fiber（带 .dispose() 方法），确保热重载卸载时不残留僵尸挂载。 */
+    const trackDisposable = (handle) => {
+      if (typeof handle === 'function') disposers.push(handle);
+      else if (typeof handle?.dispose === 'function') disposers.push(() => handle.dispose());
+    };
+    const registerToolsOn = (toolsService) => {
+      if (!toolsService?.register) return;
+      for (const def of buildSecretaryTools(store, workerManager, ctx, secretaryManager, notifier)) {
+        try {
+          trackDisposable(toolsService.register(def));
+        } catch { /* 热重载偶发同名残留时跳过单条，不阻塞其余工具挂载 */ }
+      }
+      if (typeof toolsService.restrict === 'function') {
+        // 逐个工具独立禁用，避免因某个可选第三方插件（如 delegate_with_policy）未加载导致整张禁用清单抛错失效。
+        for (const denied of SECRETARY_DENIED_TOOLS) {
+          try {
+            trackDisposable(toolsService.restrict({ deny: [denied] }));
+          } catch { /* 该工具当前宿主未注册，跳过不影响其余禁用项 */ }
+        }
+      }
+    };
+    const registerPromptOn = (promptService) => {
+      if (!promptService) return;
+      trackDisposable(promptService.section?.({
+        name: 'neige:secretary-style',
+        order: 540,
+        interpolate: false,
+        text: () => buildSecretaryStyle(store, secretaryManager),
+      }));
+      trackDisposable(promptService.context?.({
+        name: 'neige:secretary-ledger',
+        order: 540,
+        required: true,
+        interpolate: false,
+        text: () => buildSecretaryContext(store.getState()),
+      }));
+    };
+    const disarmGoalsOn = (goalsService) => {
+      if (!goalsService || typeof goalsService.disarm !== 'function') return;
+      try {
+        const current = typeof goalsService.get === 'function' ? goalsService.get(agent) : null;
+        if (!current || current.activation === 'armed') goalsService.disarm(agent);
+      } catch { /* 无活跃 goal 时忽略 */ }
+    };
+
+    if (typeof agentCtx.inject === 'function') {
+      trackDisposable(agentCtx.inject(['tools'], scope => { registerToolsOn(scope.tools); }));
+      trackDisposable(agentCtx.inject(['systemPrompt'], scope => { registerPromptOn(scope.systemPrompt); }));
+      trackDisposable(agentCtx.inject(['goals'], scope => {
+        disarmGoalsOn(scope.goals);
+        if (typeof scope.on === 'function') {
+          trackDisposable(scope.on('goal/changed', (payload) => {
+            const isTarget = payload?.agent === agent || payload?.sessionId === agent.id;
+            const activation = payload?.change?.goal?.activation ?? payload?.goal?.activation;
+            const phase = payload?.change?.goal?.phase ?? payload?.goal?.phase;
+            if (isTarget && (activation === 'armed' || phase === 'active')) {
+              disarmGoalsOn(scope.goals);
+            }
+          }));
+        }
+      }));
+      if (typeof agentCtx.on === 'function') {
+        trackDisposable(agentCtx.on('session/event', (session, event) => {
+          // 仅真实人工发出的消息（source.kind === 'user' 且非 neige-notify-/neige-handoff-）解除未读冷却。
+          if (session === agent.session && event?.type === 'user/message' && event.data?.source?.kind === 'user') {
+            notifier?.markUserInteracted?.(event.data?.id);
+          }
+        }));
+      }
+    } else {
+      registerToolsOn(agentCtx.tools);
+      registerPromptOn(agentCtx.systemPrompt);
+      disarmGoalsOn(ctx.get?.('goals'));
+    }
+
+    let cleaned = false;
+    const cleanupAll = () => {
+      if (cleaned) return;
+      cleaned = true;
+      for (const fn of disposers.splice(0).reverse()) {
+        try { fn(); } catch { /* 忽略单个释放异常 */ }
+      }
+      ownedAgentDisposers.delete(agent.id);
+    };
+    ownedAgentDisposers.set(agent.id, cleanupAll);
+    // 把 agentCtx.effect 自身句柄也纳入释放清单，防止多次插件热重载在持久 agentCtx 上累积空 effect。
+    trackDisposable(agentCtx.effect?.(() => cleanupAll, 'neige:secretary-scoped-runtime'));
+    notifier?.onSecretaryReady?.();
+  };
+
+  const secretaryManager = createSecretaryManager(ctx, store, {
+    defaultHome: config?.secretaryHome,
+    onAttachAgent: attachSecretaryAgent,
+  });
+  const notifier = createSecretaryNotifier(ctx, store, secretaryManager);
+  workerManager = createWorkerManager(ctx, store, { secretaryManager, notifier });
+
+  // 3. 异步加载账本后执行真实存活 Session 对账、同步专属工作区指针，并自动补挂已存活的专属秘书会话。
+  void store.load()
+    .then(async () => {
+      const rec = await workerManager.reconcileOnStartup();
+      await secretaryManager.syncAfterStoreLoad();
+      const info = secretaryManager.getInfo();
+      const live = info.sessionId ? (ctx.get?.('agents')?.get?.(info.sessionId)) : null;
+      if (live) secretaryManager.attachAgent(live.agent ?? live);
+      // 3.1 启动对账若发现活跃任务因重启/重载掉线，自动交付首辅直接接手重排，无需用户手动点重派。
+      workerManager.notifyInterruptedForRecovery?.(rec?.interrupted || []);
+    })
+    .catch(error => {
+      console.error('[neige] 账本加载或启动对账失败：', error);
+    });
+
+  // 4. 监听 agent/created：仅当新创建/恢复的是专属秘书根会话时挂载工具与提示词。
+  ctx.effect(() => ctx.on('agent/created', (payload) => {
+    const agent = payload?.agent ?? payload;
+    if (agent?.id && secretaryManager.isSecretarySession(agent.id)) {
+      secretaryManager.attachAgent(agent);
+    }
+  }), 'neige:secretary-attach-listener');
+
+  // 5. 挂载同源 HTTP/SSE API（含 /api/neige/secretary/ensure 与 /api/neige/icon.png）。
+  ctx.inject(['webServer', 'connection'], scope => {
+    scope.effect(() => registerNeigeApi(scope, store, workerManager, secretaryManager, notifier), 'neige:api');
+  });
+
+  // 6. 卸载时彻底释放 agent.ctx 挂载、Worker 管理器与账本写链。
+  ctx.effect(() => async () => {
+    for (const dispose of [...ownedAgentDisposers.values()]) {
+      try { dispose?.(); } catch { /* 忽略单个卸载异常 */ }
+    }
+    ownedAgentDisposers.clear();
+    notifier.dispose();
+    secretaryManager.dispose();
+    await workerManager.dispose();
+    await store.dispose();
+  }, 'neige:runtime');
+}

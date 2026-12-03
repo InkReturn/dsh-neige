@@ -1,0 +1,849 @@
+/**
+ * 内阁 Host 运行时 Mock-Host 集成测试。
+ * 只使用本地内存 Agent 与临时 JSON 账本，不触网、不调用真实模型、不重启 DSH。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { createLedgerStore, createEmptyState } from '../src/ledger.js';
+import { applyAction } from '../src/reducer.js';
+import { createWorkerManager } from '../src/workers.js';
+import { createSecretaryNotifier } from '../src/notifier.js';
+import { buildSecretaryTools } from '../src/tools.js';
+import { registerNeigeApi } from '../src/api.js';
+
+/**
+ * 等待有界时间内谓词成立，用于观测异步 Store 写链。
+ * @param {Function} predicate 返回 true 表示目标事实已入账。
+ * @param {number} [timeoutMs] 最大等待毫秒数，默认 2000。
+ * @returns {Promise<void>} 超时抛出断言错误，避免假阳性。
+ */
+async function waitFor(predicate, timeoutMs = 2000) {
+  // 1. 短间隔读取真实状态，不 sleep 固定时长冒充验证。
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.ok(predicate(), '等待目标事实入账超时');
+}
+
+/**
+ * 创建带独立 scoped 工具与事件通道的模拟 Agent。
+ * @param {object} options create 参数，含 sessionId/meta/agentOptions/setup。
+ * @param {object} host Mock Host，提供工具定义与事件监听存储。
+ * @returns {object} DSH 风格 handle，含 agent/session/dispose。
+ */
+function createMockAgent(options, host) {
+  // 1. 构造 Agent 私有上下文；监听器只服务当前 Worker。
+  const listeners = new Map();
+  const tools = new Map();
+  const agentCtx = {
+    tools: { register: definition => { tools.set(definition.name, definition); return () => tools.delete(definition.name); } },
+    systemPrompt: { section: definition => { host.sections.push(definition); return () => {}; } },
+    on: (name, listener) => {
+      const list = listeners.get(name) ?? [];
+      list.push(listener);
+      listeners.set(name, list);
+      return () => listeners.set(name, (listeners.get(name) ?? []).filter(item => item !== listener));
+    },
+  };
+  const session = { id: options.sessionId };
+  const agent = {
+    id: options.sessionId,
+    ctx: agentCtx,
+    session,
+    status: 'idle',
+    inbox: [],
+    injected: [],
+    followup(message) {
+      // 1.1 followup 只入队；manual 模式下完全不伪造后续观测事件。
+      this.inbox.push(message);
+      if (host.manualDelivery) return;
+      host.deliver(options.sessionId, message);
+    },
+    inject(message) { this.injected.push(message); },
+    steer(message) { this.inbox.push(message); },
+    cancel() { this.status = 'idle'; },
+  };
+  const handle = { agent, session, async dispose() { host.agents.delete(agent.id); } };
+  host.agents.set(agent.id, handle);
+  host.tools.set(agent.id, tools);
+  host.listeners.set(agent.id, listeners);
+  // 2. 与真实 Host 一样，在 create/resume 时执行同一 setup。
+  options.setup(agentCtx, agent);
+  return handle;
+}
+
+/**
+ * 创建纯本地 Mock Host 与真实临时账本 Store。
+ * @param {object} [options] manualDelivery 控制是否手动推进投递事件；state 可注入初始账本。
+ * @returns {Promise<object>} 测试上下文、Store、Manager、Host 与清理函数。
+ */
+async function createRuntime(options = {}) {
+  // 1. 初始化 Mock Host 服务目录，所有 Agent 都在内存中。
+  const host = {
+    agents: new Map(),
+    tools: new Map(),
+    listeners: new Map(),
+    sections: [],
+    manualDelivery: options.manualDelivery === true,
+    deliver(sessionId, message) {
+      // 1.1 默认投递链：inserted → claimed → user/message/header → assistant/message → turn/end。
+      host.emit(sessionId, 'agent/inbox/inserted', { agent: host.agents.get(sessionId).agent, message });
+      host.emit(sessionId, 'agent/inbox/claimed', { agent: host.agents.get(sessionId).agent, message, turn: 1 });
+      host.emitSession(sessionId, 'user/message', { id: message.id, turn: 1, content: message.content });
+      host.emitSession(sessionId, 'request/header', { turn: 1, header: { config: { provider: 'mock-provider', model: 'Mock-Model', reasoningEffort: 'high' } } });
+      host.emitSession(sessionId, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'mock reply' }], source: { provider: 'mock-provider', model: 'Mock-Model-Observed' }, usage: { totalTokens: 42 } } });
+      host.emitSession(sessionId, 'turn/end', { turn: 1, reason: { kind: 'completed' } });
+    },
+    emit(sessionId, name, payload) {
+      // 1.2 同步调用监听，与 Cordis 事件观测顺序一致。
+      for (const listener of host.listeners.get(sessionId)?.get(name) ?? []) listener(payload);
+    },
+    emitSession(sessionId, type, data) {
+      const handle = host.agents.get(sessionId);
+      for (const listener of host.listeners.get(sessionId)?.get('session/event') ?? []) listener(handle.agent.session, { type, data });
+    },
+  };
+  const agentsService = {
+    list: () => [...host.agents.values()],
+    get: id => host.agents.get(id),
+    create: createOptions => createMockAgent(createOptions, host),
+    resume: resumeOptions => createMockAgent({ ...resumeOptions, sessionId: resumeOptions.resumeSessionId }, host),
+  };
+  const ctx = {
+    get(name) {
+      if (name === 'agents') return agentsService;
+      if (name === 'llm') return {
+        resolveModelInfo: async (provider, model) => ({ provider, model, reasoningEfforts: ['high', 'max'] }),
+        listProviders: () => [{ id: 'mock-provider', models: ['Mock-Model'] }],
+      };
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'mock-provider', model: 'Mock-Model', reasoningEffort: 'high' }) };
+      return undefined;
+    },
+  };
+  // 2. 使用真实 Ledger 写链与临时文件，避免 Mock reducer 掩盖接口差异。
+  const filePath = path.join(os.tmpdir(), `neige-runtime-${randomUUID()}.json`);
+  const store = createLedgerStore(filePath, { initialState: options.state ?? createEmptyState() });
+  await store.load();
+  const workerManager = createWorkerManager(ctx, store);
+  const cleanup = async () => {
+    await workerManager.dispose();
+    await store.dispose();
+    await fs.rm(filePath, { force: true });
+  };
+  return { ctx, host, store, workerManager, filePath, cleanup };
+}
+
+/**
+ * 经真实 applyAction 创建一个项目与待派任务。
+ * @param {object} store 测试账本 Store。
+ * @returns {Promise<{project:object,task:object}>} 已落账项目与任务。
+ */
+async function seedTask(store) {
+  // 1. 分别走写链，保证状态迁移与真实 Host 一致。
+  const projectEnvelope = await store.mutate(state => applyAction(state, 'project.create', { name: '测试项目' }));
+  const project = projectEnvelope.result.data;
+  const taskEnvelope = await store.mutate(state => applyAction(state, 'task.create', {
+    projectId: project.id,
+    title: '验证 Worker 交账',
+    desc: '仅执行本地模拟事件',
+    acceptance: ['工具结果成功后才入账'],
+  }));
+  return { project, task: taskEnvelope.result.data };
+}
+
+/**
+ * 调用 scoped 工具并发出成功 tools/result，模拟真实 DSH 工具完成路径。
+ * @param {object} runtime createRuntime 返回值。
+ * @param {string} sessionId Worker Session ID。
+ * @param {string} name scoped 工具名。
+ * @param {object} args 工具参数。
+ * @returns {Promise<object>} 工具原始返回与 exec 对象。
+ */
+async function invokeWorkerTool(runtime, sessionId, name, args) {
+  // 1. 直接执行工具定义，再发成功结果；不会触发任何模型或网络。
+  const definition = runtime.host.tools.get(sessionId).get(name);
+  assert.ok(definition, `缺少 scoped 工具 ${name}`);
+  const exec = { id: `call-${randomUUID()}`, name, concludeTurn() { this.concluded = true; } };
+  const result = await definition.execute(args, exec);
+  runtime.host.emit(sessionId, 'tools/result', exec, result);
+  return { result, exec };
+}
+
+test('Worker 派发后按真实工具结果入账，证据不会自标 done', async t => {
+  const runtime = await createRuntime();
+  t.after(runtime.cleanup);
+  const { task } = await seedTask(runtime.store);
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  // 1. 主会话派发，Mock Agent 走完可观测投递链。
+  const dispatch = tools.find(item => item.name === 'neige_dispatch_task');
+  const dispatched = await dispatch.execute({ taskId: task.id }, { agent: { id: 'main-session' } });
+  assert.equal(dispatched.delivery.ok, true);
+  const run = runtime.store.getState().runs[0];
+  await waitFor(() => runtime.store.getState().runs[0].boundModel?.model === 'Mock-Model' && runtime.store.getState().runs[0].observedModel === 'mock-provider/Mock-Model-Observed');
+  assert.equal(run.boundModel.model, 'Mock-Model');
+  assert.equal(run.observedModel, 'mock-provider/Mock-Model-Observed');
+  // 2. 决策工具先 concludeTurn，tools/result 成功后才生成 Decision。
+  const { exec } = await invokeWorkerTool(runtime, run.sessionId, 'neige_request_decision', {
+    blocker: '需要选择样本范围',
+    options: [{ key: 'A', label: '全量' }, { key: 'B', label: '样本' }],
+    suggestKey: 'B',
+    suggestReason: '先控制风险',
+    evidence: ['已有 10 条本地样本'],
+  });
+  assert.equal(exec.concluded, true);
+  await waitFor(() => runtime.store.getState().decisions.length === 1);
+  assert.equal(runtime.store.getState().tasks[0].status, 'waiting_decision');
+  // 3. 证据入账只产生 Evidence，任务绝不直接 done。
+  await invokeWorkerTool(runtime, run.sessionId, 'neige_submit_evidence', {
+    criterion: '工具结果成功后才入账',
+    title: '本地 Mock 工具结果',
+    kind: 'test',
+    locator: 'node:test/mock',
+    detail: 'tools/result isError=false',
+  });
+  await waitFor(() => runtime.store.getState().evidence.length === 1);
+  assert.equal(runtime.store.getState().evidence[0].ref.includes('node:test/mock'), true);
+  assert.notEqual(runtime.store.getState().tasks[0].status, 'done');
+});
+
+test('原生 user-questions/request 被收编并可由主会话原路回填', async t => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const { task } = await seedTask(runtime.store);
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  await tools.find(item => item.name === 'neige_dispatch_task').execute({ taskId: task.id }, {});
+  const run = runtime.store.getState().runs[0];
+  const listener = runtime.host.listeners.get(run.sessionId).get('user-questions/request')[0];
+  // 1. 发起挂起原生问询，Host 自动压入持久 Decision。
+  const pending = listener({
+    wait: { callId: 'native-call-1' },
+    questions: [{ id: 'q1', question: '选择处理范围', options: [{ label: '全部历史' }, { label: '仅样本库' }] }],
+  }, async () => { throw new Error('不应委派给原生覆盖层'); });
+  await waitFor(() => runtime.store.getState().decisions.some(item => item.nativeQuestionCallId === 'native-call-1'));
+  // 2. 主会话选 B 并附限制，原 Promise resolve 为结构化 answers。
+  const answered = await runtime.workerManager.answerNativeQuestion({ callId: 'native-call-1', choice: 'B', instruction: '不得写正式库' });
+  assert.equal(answered.ok, true);
+  assert.deepEqual(await pending, { answers: [{ id: 'q1', selected: ['仅样本库'], custom: '不得写正式库' }] });
+  assert.equal(runtime.workerManager.pendingNativeQuestions.size, 0);
+});
+
+test('投递证据严格按 messageId 分层推进', async t => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const { task } = await seedTask(runtime.store);
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const result = await tools.find(item => item.name === 'neige_dispatch_task').execute({ taskId: task.id }, {});
+  const command = runtime.store.getState().commands[0];
+  const run = runtime.store.getState().runs[0];
+  const message = runtime.host.agents.get(run.sessionId).agent.inbox[0];
+  assert.equal(result.delivery.messageId, message.id);
+  // 1. followup 返回后仍只有 pending，不伪造任何已接收事实。
+  assert.equal(command.deliveryStatus, 'pending');
+  const agent = runtime.host.agents.get(run.sessionId).agent;
+  runtime.host.emit(run.sessionId, 'agent/inbox/inserted', { agent, message });
+  await waitFor(() => runtime.store.getState().commands[0].deliveryStatus === 'inbox_accepted');
+  assert.equal(runtime.store.getState().runs[0].status, 'paused');
+  // 2. claimed/admitted 只更新证据；assistant/message 才进入 delivered/running。
+  runtime.host.emit(run.sessionId, 'agent/inbox/claimed', { agent, message, turn: 7 });
+  await waitFor(() => runtime.store.getState().commands[0].deliveryStatus === 'claimed');
+  runtime.host.emitSession(run.sessionId, 'user/message', { id: message.id, turn: 7, content: message.content });
+  await waitFor(() => runtime.store.getState().commands[0].deliveryStatus === 'admitted');
+  assert.equal(runtime.store.getState().runs[0].status, 'paused');
+  runtime.host.emitSession(run.sessionId, 'assistant/message', { turn: 7, message: { content: '已开始', source: { provider: 'mock-provider', model: 'Mock-Model' } } });
+  await waitFor(() => runtime.store.getState().commands[0].deliveryStatus === 'delivered');
+  assert.equal(runtime.store.getState().runs[0].status, 'running');
+  assert.deepEqual(runtime.store.getState().commands[0].deliveryLog.map(item => item.stage), ['inbox_accepted', 'claimed', 'admitted', 'delivered']);
+});
+
+test('启动对账把失联 running Run 转 interrupted', async t => {
+  const state = createEmptyState();
+  state.projects.push({ id: 'p1', name: '项目', workspaceIds: [], status: 'active' });
+  state.tasks.push({ id: 't1', projectId: 'p1', title: '失联任务', status: 'running', acceptance: [] });
+  state.runs.push({ id: 'r1', taskId: 't1', sessionId: 'gone-session', status: 'running', simulated: false });
+  const runtime = await createRuntime({ state });
+  t.after(runtime.cleanup);
+  // 1. agents.list 为空，不能把历史 running 当作仍存活。
+  const result = await runtime.workerManager.reconcileOnStartup();
+  assert.deepEqual(result.interrupted, ['r1']);
+  assert.equal(runtime.store.getState().runs[0].status, 'interrupted');
+  assert.equal(runtime.store.getState().tasks[0].status, 'interrupted');
+  assert.equal(runtime.workerManager.isWorkerSession('gone-session'), true);
+});
+
+test('cleanup_apply 二三档未确认时只返回预览，确认后才写账', async t => {
+  const runtime = await createRuntime();
+  t.after(runtime.cleanup);
+  await runtime.store.mutate(state => {
+    state.tasks.push({ id: 'old-todo', projectId: null, title: '静置待办', status: 'todo', ageDays: 8, acceptance: [] });
+    return { ok: true };
+  });
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const cleanup = tools.find(item => item.name === 'neige_cleanup_apply');
+  // 1. 二档未确认，不产生状态迁移。
+  const blocked = await cleanup.execute({ tier1: false, tier2: true }, {});
+  assert.equal(blocked.requiresConfirmation, true);
+  assert.equal(runtime.store.getState().tasks[0].status, 'todo');
+  // 2. 明确确认后才取消静置待办。
+  const applied = await cleanup.execute({ tier1: false, tier2: true, confirmedByUser: true }, {});
+  assert.equal(applied.ok, true);
+  assert.equal(runtime.store.getState().tasks[0].status, 'cancelled');
+});
+
+test('Worker、子代理与普通会话调用主秘书工具均被明确拒绝', async t => {
+  const runtime = await createRuntime();
+  t.after(runtime.cleanup);
+  runtime.workerManager.workerSessionIds.add('worker-session');
+  const fakeSecretary = { isSecretarySession: id => id === 'secretary-root' };
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx, fakeSecretary);
+  const manageProject = tools.find(item => item.name === 'neige_manage_project');
+  // 1. Worker 会话被拒绝。
+  const workerRes = await manageProject.execute({ operation: 'create', name: '越权项目' }, { agent: { id: 'worker-session' } });
+  assert.equal(workerRes.ok, false);
+  assert.match(workerRes.error, /Worker 禁止/);
+  // 2. 子代理（带 delegationDepth 或 origin）被拒绝。
+  const subRes = await manageProject.execute({ operation: 'create', name: '子代理越权' }, { agent: { id: 'secretary-root', delegationDepth: 1 } });
+  assert.equal(subRes.ok, false);
+  assert.match(subRes.error, /子代理无权/);
+  // 3. 普通非秘书会话被拒绝。
+  const normalRes = await manageProject.execute({ operation: 'create', name: '普通会话越权' }, { agent: { id: 'ordinary-session' } });
+  assert.equal(normalRes.ok, false);
+  assert.match(normalRes.error, /专属秘书主会话/);
+  assert.equal(runtime.store.getState().projects.length, 0);
+  // 4. 专属秘书根会话放行。
+  const okRes = await manageProject.execute({ operation: 'create', name: '合法项目' }, { agent: { id: 'secretary-root' } });
+  assert.equal(okRes.ok, true);
+  assert.equal(runtime.store.getState().projects.length, 1);
+});
+
+test('neige_manage_requirement verify 走 reducer 守卫：critical 未全过拒绝，退回需原因', async t => {
+  const runtime = await createRuntime();
+  t.after(runtime.cleanup);
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const manageReq = tools.find(item => item.name === 'neige_manage_requirement');
+  // 1. schema 已暴露 verify 操作与 pass/reason 参数。
+  assert.ok(manageReq.parameters.properties.operation.enum.includes('verify'));
+  assert.equal(manageReq.parameters.properties.pass.type, 'boolean');
+  assert.equal(manageReq.parameters.properties.reason.type, 'string');
+  // 2. 经真实写链建项目与需求（默认含 1 条 critical pending 切片）。
+  const projectEnvelope = await runtime.store.mutate(state => applyAction(state, 'project.create', { name: '验收测试项目' }));
+  const projectId = projectEnvelope.result.data.id;
+  const created = await manageReq.execute({ operation: 'create', projectId, title: '待整单验收需求' }, { agent: { id: 'main-session' } });
+  assert.equal(created.ok, true);
+  const requirementId = created.data.id;
+  // 3. critical 切片仍 pending → 整单通过被 reducer 守卫拒绝，状态不变。
+  await assert.rejects(
+    manageReq.execute({ operation: 'verify', requirementId, pass: true }, { agent: { id: 'main-session' } }),
+    /必过验收项/,
+  );
+  assert.equal(runtime.store.getState().requirements[0].status, 'shaping');
+  // 4. 退回不带 reason → 拒绝；带 reason → 转 in_progress 并写入 Verification 审计。
+  await assert.rejects(
+    manageReq.execute({ operation: 'verify', requirementId, pass: false }, { agent: { id: 'main-session' } }),
+    /原因/,
+  );
+  const back = await manageReq.execute({ operation: 'verify', requirementId, pass: false, reason: '交付证据不足' }, { agent: { id: 'main-session' } });
+  assert.equal(back.ok, true);
+  assert.equal(back.data.requirement.status, 'in_progress');
+  assert.equal(back.data.verification.verdict, 'failed');
+  assert.equal(runtime.store.getState().verifications.at(-1).targetType, 'requirement');
+});
+
+test('HTTP API 先鉴权拒绝，授权 action 经 Store 执行并触发副作用', async t => {
+  const runtime = await createRuntime();
+  t.after(runtime.cleanup);
+  const routes = new Map();
+  const effects = [];
+  const scope = {
+    connection: { requestRejection: req => req.authorized ? undefined : 401 },
+    webServer: { register: definition => { routes.set(definition.path, definition); return () => routes.delete(definition.path); } },
+    get: name => name === 'workspaceRegistry' ? { list: () => [{ id: 'ws1' }] } : runtime.ctx.get(name),
+  };
+  const fakeManager = {
+    enrichSnapshot: async snapshot => snapshot,
+    executeSideEffect: async effect => { effects.push(effect); return { ok: true }; },
+  };
+  const dispose = registerNeigeApi(scope, runtime.store, fakeManager);
+  t.after(dispose);
+  const request = (body = {}, authorized = true) => {
+    const req = new EventEmitter();
+    req.method = 'POST';
+    req.authorized = authorized;
+    process.nextTick(() => { req.emit('data', JSON.stringify(body)); req.emit('end'); });
+    return req;
+  };
+  const response = () => {
+    const res = new EventEmitter();
+    res.writeHead = status => { res.status = status; };
+    res.end = text => { res.body = text ? JSON.parse(text) : null; res.writableEnded = true; };
+    return res;
+  };
+  // 1. 未授权请求只返回 401，不读取或执行正文动作。
+  const deniedRes = response();
+  await routes.get('/api/neige/action').handler(request({ action: 'project.create', args: { name: '不应创建' } }, false), deniedRes);
+  assert.equal(deniedRes.status, 401);
+  assert.equal(runtime.store.getState().projects.length, 0);
+  // 2. 授权 project.create 返回实体；task.dispatch 的 sideEffect 被异步交给 Manager。
+  const createdRes = response();
+  await routes.get('/api/neige/action').handler(request({ action: 'project.create', args: { name: 'API 项目' } }), createdRes);
+  assert.equal(createdRes.status, 200);
+  assert.equal(createdRes.body.ok, true);
+  const projectId = createdRes.body.data.id;
+  const taskEnvelope = await runtime.store.mutate(state => applyAction(state, 'task.create', { projectId, title: 'API 派发任务' }));
+  const dispatchRes = response();
+  await routes.get('/api/neige/action').handler(request({ action: 'task.dispatch', args: { taskId: taskEnvelope.result.data.id } }), dispatchRes);
+  assert.equal(dispatchRes.status, 200);
+  await waitFor(() => effects.length === 1);
+  assert.equal(effects[0].type, 'worker.dispatch');
+});
+
+test('模型预检拒绝未注册精确路由且不修改全局默认', async t => {
+  const runtime = await createRuntime();
+  t.after(runtime.cleanup);
+  // 1. 目录只接受精确 model；小写路由必须明确失败。
+  await assert.rejects(
+    runtime.workerManager.resolveWorkerModel({ modelOverride: { provider: 'mock-provider', model: 'Mock-Model', effort: 'invalid' } }),
+    /不支持思考强度/,
+  );
+  const resolved = await runtime.workerManager.resolveWorkerModel({}, null, { provider: 'mock-provider', model: 'Mock-Model', effort: 'max' });
+  assert.equal(resolved.source, '对话临时指定');
+  assert.equal(resolved.reasoningEffort, 'max');
+});
+
+test('neige_switch_run_model 支持批量原地换模续跑，保留原会话且不改全局默认', async t => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const selectedCalls = [];
+  const agentsSvc = runtime.ctx.get('agents');
+  const origCreate = agentsSvc.create.bind(agentsSvc);
+  agentsSvc.create = async opts => {
+    const res = await origCreate(opts);
+    res.agent.model = { select: sel => { selectedCalls.push({ id: res.agent.id, sel }); } };
+    return res;
+  };
+
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const dispatchTool = tools.find(tool => tool.name === 'neige_dispatch_task');
+  const switchTool = tools.find(tool => tool.name === 'neige_switch_run_model');
+  const lead = { agent: { id: 'lead-1', delegationDepth: 0 } };
+
+  const d1 = await dispatchTool.execute({ title: '盘点任务A', desc: '只读盘点', cwd: 'D:/Dev/a' }, lead);
+  const runId = d1.data.run.id;
+  const origSessionId = d1.delivery.sessionId;
+  // 模拟中转站欠费中断
+  await runtime.store.mutate(s => {
+    const r = s.runs.find(x => x.id === runId);
+    const tk = s.tasks.find(x => x.id === d1.taskId);
+    r.status = 'interrupted';
+    tk.status = 'interrupted';
+    return { ok: true };
+  });
+
+  const switched = await switchTool.execute({
+    scope: 'interrupted',
+    modelOverride: { provider: 'mock-provider', model: 'Mock-Model', effort: 'max' },
+  }, lead);
+  assert.equal(switched.ok, true);
+  assert.equal(switched.switched, 1);
+  assert.equal(switched.results[0].sessionId, origSessionId, '必须保留原会话上下文');
+  assert.equal(switched.results[0].resumed, true, '中断任务换模后应自动续跑');
+  assert.equal(selectedCalls.length, 1);
+  assert.equal(selectedCalls[0].sel.provider, 'mock-provider');
+  assert.equal(selectedCalls[0].sel.model, 'Mock-Model');
+  assert.equal(selectedCalls[0].sel.reasoningEffort, 'max');
+  const updatedRun = runtime.store.getState().runs.find(x => x.id === runId);
+  assert.equal(updatedRun.status, 'running');
+});
+
+test('Worker 正常 turn/end(completed) 自动收口为 completed 并把热遥测落盘', async t => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const { task } = await seedTask(runtime.store);
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  await tools.find(item => item.name === 'neige_dispatch_task').execute({ taskId: task.id }, {});
+  const run = runtime.store.getState().runs[0];
+  const agent = runtime.host.agents.get(run.sessionId).agent;
+  const msg = agent.inbox[0];
+  runtime.host.emit(run.sessionId, 'agent/inbox/inserted', { agent, message: msg });
+  runtime.host.emit(run.sessionId, 'agent/inbox/claimed', { agent, message: msg, turn: 1 });
+  runtime.host.emitSession(run.sessionId, 'user/message', { id: msg.id, turn: 1, content: msg.content });
+  runtime.host.emitSession(run.sessionId, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: '调研完成，已输出结论' }], source: { provider: 'mock-provider', model: 'Mock-Model' }, usage: { totalTokens: 88 } } });
+  await waitFor(() => runtime.store.getState().runs[0].status === 'running');
+  // 高频 tool/call 仅更新内存热遥测，不递增版本号写盘。
+  const verBeforeCalls = runtime.store.getState().version;
+  runtime.host.emitSession(run.sessionId, 'tool/call', { turn: 1, name: 'read' });
+  runtime.host.emitSession(run.sessionId, 'tool/call', { turn: 1, name: 'grep' });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(runtime.store.getState().version, verBeforeCalls, '高频 tool/call 不应触发账本写盘');
+  const enriched = await runtime.workerManager.enrichSnapshot(runtime.store.getSnapshot(), { cachedOnly: true });
+  assert.match(enriched.runs[0].stepNote, /grep/);
+  // 回合正常结束后自动转 completed、任务转 review。
+  runtime.host.emitSession(run.sessionId, 'turn/end', { turn: 1, reason: { kind: 'completed' } });
+  await waitFor(() => runtime.store.getState().runs[0].status === 'completed');
+  assert.equal(runtime.store.getState().tasks[0].status, 'review');
+  assert.equal(runtime.store.getState().runs[0].reply, '调研完成，已输出结论');
+});
+
+test('分情况反向通知引擎：空闲合批唤醒 / 任务中递纸条 / 弹窗静默 / 交接协同立即唤醒 / 人工交互解除冷却', async t => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const followups = [];
+  const injects = [];
+  let openQuestion = false;
+  const secAgent = {
+    id: 'sec-1',
+    status: 'idle',
+    session: { id: 'sec-1' },
+    followup(msg) { followups.push(msg); },
+    inject(msg) { injects.push(msg); },
+  };
+  const fakeCtx = {
+    get(name) {
+      if (name === 'agents') return { get: id => (id === 'sec-1' ? { agent: secAgent } : null) };
+      if (name === 'sessionProjections') return { get: () => ({ active: openQuestion ? [{ callId: 'q1', state: 'open' }] : [] }) };
+      return null;
+    },
+  };
+  const notifier = createSecretaryNotifier(fakeCtx, runtime.store, { getInfo: () => ({ sessionId: 'sec-1' }) }, { debounceMs: 20, cooldownMs: 5000 });
+  t.after(() => notifier.dispose());
+
+  // 1. 首辅正在弹窗等待用户选择 → 完全静默不冲掉弹窗。
+  openQuestion = true;
+  notifier.notify({ kind: 'decision', taskId: 't1', title: '任务A', summary: '需要选择方案' });
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(followups.length, 0);
+  assert.equal(injects.length, 0);
+
+  // 2. 首辅正在任务中（running）→ 改为 inject 递纸条，不抢麦另开回合。
+  openQuestion = false;
+  secAgent.status = 'running';
+  const rInject = notifier.flushNow();
+  assert.equal(rInject.delivered, true);
+  assert.equal(rInject.mode, 'inject');
+  assert.equal(injects.length, 1);
+  assert.equal(followups.length, 0);
+
+  // 3. 首辅空闲（idle）+ 仍有其它 Worker 在跑 → 普通完赛暂等全批，串联交接(handoff)或跨Worker协同(coordination)立即唤醒。
+  secAgent.status = 'idle';
+  await runtime.store.mutate(s => {
+    s.runs.push({ id: 'r-busy', taskId: 't-busy', status: 'running', simulated: false });
+    return { ok: true };
+  });
+  notifier.notify({ kind: 'completed', taskId: 't2', title: '普通任务', summary: '已完赛' });
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(followups.length, 0, '同批仍有运行中 Worker 时普通完赛不单独刷屏');
+
+  notifier.notify({ kind: 'coordination', taskId: 't-be', title: '后端接口', summary: '新字段已就绪，请通知前端 Worker 对接' });
+  await waitFor(() => followups.length === 1);
+  assert.match(followups[0].content[0].text, /请求跨Worker协同/);
+
+  // 4. 未读冷却内，普通异常不会连环震动；用户回消息解除未读态后恢复立即通知。
+  notifier.notify({ kind: 'error', taskId: 't3', title: '任务C', summary: '429 限流' });
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(followups.length, 1, '未读冷却窗内不重复发第 2 条');
+
+  notifier.markUserInteracted('real-user-msg-1');
+  notifier.notify({ kind: 'error', taskId: 't3', title: '任务C', summary: '429 限流' });
+  await waitFor(() => followups.length === 2);
+});
+
+test('reconcileOnStartup 自动收口已完工 Run 并为存活 Worker 补挂监听', async t => {
+  const state = createEmptyState();
+  state.tasks.push(
+    { id: 't-done', projectId: null, title: '自然跑完的任务', status: 'running', acceptance: [] },
+    { id: 't-live', projectId: null, title: '热重载仍存活任务', status: 'running', acceptance: [] },
+  );
+  state.runs.push(
+    { id: 'r-done', taskId: 't-done', sessionId: 'gone-done', status: 'running', simulated: false, trace: [{ type: 'turn/end', reason: 'completed' }] },
+    { id: 'r-live', taskId: 't-live', sessionId: 'live-worker-1', status: 'running', simulated: false, trace: [] },
+  );
+  const runtime = await createRuntime({ state, manualDelivery: true });
+  t.after(runtime.cleanup);
+  // 在 host 中预置一个不带 neige 工具的“热重载前存活 Worker”。
+  const liveHandle = runtime.ctx.get('agents').create({ sessionId: 'live-worker-1', setup: () => {} });
+  assert.equal(runtime.host.tools.get('live-worker-1').size, 0);
+
+  const res = await runtime.workerManager.reconcileOnStartup();
+  assert.deepEqual(res.autoCompleted, ['r-done']);
+  assert.equal(runtime.store.getState().runs.find(r => r.id === 'r-done').status, 'completed');
+  assert.equal(runtime.store.getState().tasks.find(tk => tk.id === 't-done').status, 'review');
+  assert.ok(runtime.host.tools.get('live-worker-1').has('neige_report_progress'), '热重载后存活 Worker 必须自动补挂交账工具');
+  assert.equal(runtime.workerManager.workerHandles.get('r-live')?.agent, liveHandle.agent);
+});
+
+test('neige_query_ledger 默认精简摘要剔除 deliveryLog，verbose=true 返回全量', async t => {
+  const state = createEmptyState();
+  state.tasks.push({ id: 't1', projectId: null, title: '任务1', status: 'running', acceptance: [] });
+  state.runs.push(
+    { id: 'r1', taskId: 't1', attempt: 1, status: 'interrupted', reply: '旧轮回复' },
+    { id: 'r2', taskId: 't1', attempt: 2, status: 'running', reply: '新轮回复'.repeat(120) },
+  );
+  state.commands.push({ id: 'c1', taskId: 't1', runId: 'r2', deliveryStatus: 'delivered', deliveryLog: [{ stage: 'delivered' }] });
+  const runtime = await createRuntime({ state });
+  t.after(runtime.cleanup);
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const queryTool = tools.find(item => item.name === 'neige_query_ledger');
+  const compact = await queryTool.execute({}, {});
+  assert.equal(compact.data.runs.length, 1, '精简模式仅保留每个任务最新一轮');
+  assert.equal(compact.data.runs[0].id, 'r2');
+  assert.ok(compact.data.runs[0].reply.length <= 325);
+  assert.equal(compact.data.commands.length, 0, '已送达的历史命令不占用精简模式上下文');
+  const full = await queryTool.execute({ verbose: true }, {});
+  assert.equal(full.data.runs.length, 2);
+  assert.equal(full.data.commands.length, 1);
+});
+
+test('HTTP API run.switchModel 支持前端一键批量原地换模续跑', async t => {
+  const state = createEmptyState();
+  state.tasks.push({ id: 't1', projectId: null, title: '欠费中断任务', status: 'interrupted', acceptance: [] });
+  state.runs.push({ id: 'r1', taskId: 't1', attempt: 1, sessionId: 'sim-1', status: 'interrupted', simulated: true });
+  const runtime = await createRuntime({ state });
+  t.after(runtime.cleanup);
+  const routes = new Map();
+  const scope = {
+    connection: { requestRejection: () => undefined },
+    webServer: { register: def => { routes.set(def.path, def); return () => routes.delete(def.path); } },
+    get: name => runtime.ctx.get(name),
+  };
+  const dispose = registerNeigeApi(scope, runtime.store, runtime.workerManager);
+  t.after(dispose);
+  const req = new EventEmitter();
+  req.method = 'POST';
+  process.nextTick(() => {
+    req.emit('data', JSON.stringify({
+      action: 'run.switchModel',
+      args: { scope: 'interrupted', modelOverride: { provider: 'mock-provider', model: 'Mock-Model' } },
+    }));
+    req.emit('end');
+  });
+  const res = new EventEmitter();
+  res.writeHead = status => { res.status = status; };
+  res.end = text => { res.body = text ? JSON.parse(text) : null; res.writableEnded = true; };
+  await routes.get('/api/neige/action').handler(req, res);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.data.switched, 1);
+  assert.equal(runtime.store.getState().runs[0].requested, 'mock-provider/Mock-Model');
+});
+
+test('neige_dispatch_task 遇瞬时 inactive context 自动退避重试，彻底失败时如实返回 ok=false 并要求首辅接手', async t => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const agentsSvc = runtime.ctx.get('agents');
+  const origCreate = agentsSvc.create.bind(agentsSvc);
+  let calls = 0;
+  agentsSvc.create = async opts => {
+    calls += 1;
+    if (calls === 1) throw new Error('cannot create effect on inactive context');
+    return origCreate(opts);
+  };
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const dispatchTool = tools.find(item => item.name === 'neige_dispatch_task');
+  // 1. 首次瞬时失败后自动自愈重派成功。
+  const healed = await dispatchTool.execute({ title: '自愈盘点任务', desc: '测试瞬时故障重试', cwd: 'D:/Dev/heal' }, {});
+  assert.equal(healed.ok, true);
+  assert.equal(healed.delivery.ok, true);
+  assert.equal(calls, 2);
+
+  // 2. 持续失败时如实返回 ok=false，不再误导首辅收手甩给用户。
+  agentsSvc.create = async () => { throw new Error('provider quota exhausted'); };
+  const failed = await dispatchTool.execute({ title: '持续失败任务', desc: '模拟额度耗尽', cwd: 'D:/Dev/fail' }, {});
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /quota exhausted/);
+  assert.match(failed.nextStep, /严禁就此收手/);
+});
+
+test('启动对账发现活跃任务中断后自动交首辅接手重排，且支持 sessionController 持久宿主建会话', async t => {
+  const state = createEmptyState();
+  state.tasks.push({ id: 't-act', projectId: null, title: '盘点前端组件现状', status: 'running', acceptance: [] });
+  state.runs.push({ id: 'r-act', taskId: 't-act', sessionId: 'gone-after-restart', status: 'running', simulated: false, trace: [] });
+  const runtime = await createRuntime({ state, manualDelivery: true });
+  t.after(runtime.cleanup);
+
+  const followups = [];
+  const secAgent = { id: 'sec-1', status: 'idle', session: { id: 'sec-1' }, followup: m => followups.push(m), inject: () => {} };
+  const notifierCtx = {
+    get(name) {
+      if (name === 'agents') return { get: id => (id === 'sec-1' ? { agent: secAgent } : null) };
+      return null;
+    },
+  };
+  const notifier = createSecretaryNotifier(notifierCtx, runtime.store, { getInfo: () => ({ sessionId: 'sec-1' }) }, { debounceMs: 15, cooldownMs: 5000 });
+  t.after(() => notifier.dispose());
+
+  // 模拟带 sessionController 的持久 Host 创建路径。
+  const selectedModels = [];
+  const ctrlCreated = [];
+  const hostCtx = {
+    get(name) {
+      if (name === 'sessionController') {
+        return {
+          async create({ cwd, sessionId }) {
+            ctrlCreated.push({ cwd, sessionId });
+            const handle = runtime.ctx.get('agents').create({ sessionId, meta: { cwd }, setup: () => {} });
+            handle.agent.model = { select: sel => selectedModels.push(sel) };
+            return { sessionId };
+          },
+          async resolveAgent(sessionId) {
+            const h = runtime.ctx.get('agents').get(sessionId);
+            return h ? { agent: h.agent } : null;
+          },
+        };
+      }
+      return runtime.ctx.get(name);
+    },
+  };
+  const wm = createWorkerManager(hostCtx, runtime.store, { notifier });
+  t.after(() => wm.dispose());
+
+  // 1. 启动对账发现失联任务 → notifyInterruptedForRecovery 自动唤醒首辅接手重排。
+  const rec = await wm.reconcileOnStartup();
+  const notified = wm.notifyInterruptedForRecovery(rec.interrupted);
+  assert.equal(notified, 1);
+  await waitFor(() => followups.length === 1);
+  assert.match(followups[0].content[0].text, /请直接接手重排/);
+  assert.match(followups[0].content[0].text, /盘点前端组件现状/);
+
+  // 2. 通过 sessionController 创建 Worker：owned=false（卸载插件不杀 Worker）且调用会话级 model.select。
+  const t2 = (await runtime.store.mutate(s => applyAction(s, 'task.create', { title: '持久托管Worker', cwd: 'D:/Dev/p' }))).result.data;
+  const d2 = (await runtime.store.mutate(s => applyAction(s, 'task.dispatch', { taskId: t2.id, modelOverride: { provider: 'mock-provider', model: 'Mock-Model', effort: 'max' } }))).result;
+  const eff = await wm.executeSideEffect(d2.sideEffect);
+  assert.equal(eff.ok, true);
+  assert.equal(ctrlCreated.length, 1);
+  assert.equal(wm.workerHandles.get(d2.sideEffect.runId).owned, false);
+  assert.equal(selectedModels.length, 1);
+  assert.equal(selectedModels[0].model, 'Mock-Model');
+});
+
+test('Worker 周期工具死循环与步数上限硬熔断，且正确格式化对象形 turn/end 报错不出现 [object Object]', async t => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const cancelled = [];
+  const agentsSvc = runtime.ctx.get('agents');
+  const origCreate = agentsSvc.create.bind(agentsSvc);
+  agentsSvc.create = opts => {
+    const h = origCreate(opts);
+    const origCancel = h.agent.cancel.bind(h.agent);
+    h.agent.cancel = reason => { cancelled.push({ id: h.agent.id, reason }); origCancel(reason); };
+    return h;
+  };
+  const wm = createWorkerManager(runtime.ctx, runtime.store, { maxStepsPerTurn: 6 });
+  t.after(() => wm.dispose());
+  const tools = buildSecretaryTools(runtime.store, wm, runtime.ctx);
+  const dispatchTool = tools.find(item => item.name === 'neige_dispatch_task');
+
+  // 1. 周期工具死循环（launch_app -> get_window_state -> kill_app 重复 6 轮）必须立刻熔断 cancel。
+  const d1 = await dispatchTool.execute({ title: '防死循环测试', desc: '只读盘点', cwd: 'D:/Dev/loop' }, {});
+  const run1 = runtime.store.getState().runs.find(r => r.id === d1.data.run.id);
+  runtime.host.emitSession(run1.sessionId, 'turn/start', { turn: 1 });
+  for (let i = 0; i < 6; i += 1) {
+    runtime.host.emitSession(run1.sessionId, 'tool/call', { turn: 1, name: 'cua_driver_native__launch_app' });
+    runtime.host.emitSession(run1.sessionId, 'tool/call', { turn: 1, name: 'cua_driver_native__get_window_state' });
+    runtime.host.emitSession(run1.sessionId, 'tool/call', { turn: 1, name: 'cua_driver_native__kill_app' });
+  }
+  assert.equal(cancelled.length, 1, '连续 6 轮重复 3-工具周期必须立刻 cancel 止损');
+  runtime.host.emitSession(run1.sessionId, 'turn/end', { turn: 1, reason: { kind: 'aborted' } });
+  await waitFor(() => runtime.store.getState().runs.find(r => r.id === run1.id).status === 'error');
+  const r1After = runtime.store.getState().runs.find(r => r.id === run1.id);
+  assert.match(r1After.errorDetail, /周期死循环熔断/);
+
+  // 2. 对象形 429 RATE_LIMIT 错误正确提取 message 与 code，绝不出现 [object Object]。
+  const d2 = await dispatchTool.execute({ title: '报错格式化测试', desc: '检查 429', cwd: 'D:/Dev/err' }, {});
+  const run2 = runtime.store.getState().runs.find(r => r.id === d2.data.run.id);
+  runtime.host.emitSession(run2.sessionId, 'turn/start', { turn: 1 });
+  runtime.host.emitSession(run2.sessionId, 'turn/end', {
+    turn: 1,
+    reason: { kind: 'error', error: { message: '429: 今日 API 次数已用完', code: 'RATE_LIMIT' } },
+  });
+  await waitFor(() => runtime.store.getState().runs.find(r => r.id === run2.id).status === 'error');
+  const r2After = runtime.store.getState().runs.find(r => r.id === run2.id);
+  assert.match(r2After.errorDetail, /今日 API 次数已用完/);
+  assert.doesNotMatch(r2After.errorDetail, /\[object Object\]/);
+});
+
+test('团队通知使用非 user 来源（team-message/notice 折叠条）且 neige_check_notifications 支持持久化信箱读取与 ack', async t => {
+  const state = createEmptyState();
+  state.tasks.push({ id: 't-rev', projectId: null, title: '完赛待审阅任务', status: 'review', acceptance: [] });
+  state.runs.push({ id: 'r-rev', taskId: 't-rev', attempt: 1, status: 'completed', reply: '所有检查通过，报告已落盘' });
+  state.decisions.push({
+    id: 'dec-1',
+    taskId: 't-rev',
+    runId: 'r-rev',
+    status: 'pending',
+    blocker: '是否同步发布到官网？',
+    options: [{ key: 'A', label: '发布' }, { key: 'B', label: '暂缓' }],
+  });
+  const runtime = await createRuntime({ state, manualDelivery: true });
+  t.after(runtime.cleanup);
+
+  const followups = [];
+  const injects = [];
+  const secAgent = { id: 'sec-1', status: 'idle', session: { id: 'sec-1' }, followup: m => followups.push(m), inject: m => injects.push(m) };
+  const fakeCtx = {
+    get(name) {
+      if (name === 'agents') return { get: id => (id === 'sec-1' ? { agent: secAgent } : null) };
+      return null;
+    },
+  };
+  const notifier = createSecretaryNotifier(fakeCtx, runtime.store, { getInfo: () => ({ sessionId: 'sec-1' }) }, { debounceMs: 15, cooldownMs: 5000 });
+  t.after(() => notifier.dispose());
+
+  // 1. 推送的 followup 与 inject 必须使用 team-message + form=notice，绝不再用 source.kind='user' 伪装用户气泡。
+  notifier.notify({ kind: 'completed', taskId: 't-rev', runId: 'r-rev', title: '完赛待审阅任务', summary: '已完赛' });
+  await waitFor(() => followups.length === 1);
+  assert.equal(followups[0].source.kind, 'team-message');
+  assert.equal(followups[0].source.form, 'notice');
+  assert.ok(typeof followups[0].source.summary === 'string' && followups[0].source.summary.length > 0);
+
+  secAgent.status = 'running';
+  notifier.notify({ kind: 'recovery', taskId: 't-err', runId: 'r-err', title: '额度切换任务', summary: '429' });
+  const rInj = notifier.flushNow();
+  assert.equal(rInj.mode, 'inject');
+  assert.equal(injects[0].source.kind, 'team-message');
+  assert.equal(injects[0].source.form, 'notice');
+
+  // 2. 即使通知已 flush 推送，neige_check_notifications 仍可读到未 ack 的事件并聚合账本 pendingDecisions/reviewReady。
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx, null, notifier);
+  const checkTool = tools.find(item => item.name === 'neige_check_notifications');
+  assert.ok(checkTool, '必须注册 neige_check_notifications 工具');
+  const res1 = await checkTool.execute({}, {});
+  assert.equal(res1.ok, true);
+  assert.equal(res1.events.length, 2, '已推送未 ack 的两条事件均保留在汇报信箱中');
+  assert.equal(res1.pendingDecisions.length, 1);
+  assert.equal(res1.pendingDecisions[0].decisionId, 'dec-1');
+  assert.equal(res1.reviewReady.length, 1);
+
+  // 3. 传 ackAll=true 后清空内存信箱，返回确认条数。
+  const res2 = await checkTool.execute({ ackAll: true }, {});
+  assert.equal(res2.acked, 2);
+  assert.equal(res2.events.length, 0);
+
+  // 4. 点选右侧「推进 #1」（需求 candidate_acceptance）立即经 team-message 唤醒首辅引导清栈。
+  const advRes = notifier.requestTakeover({
+    kind: 'advance',
+    entityKind: 'requirement',
+    taskId: 'req-demo-1',
+    title: '示例需求整单验收',
+    summary: '待整单验收（切片已通过 4/4）',
+  });
+  secAgent.status = 'idle';
+  assert.equal(advRes.delivered, true);
+  assert.equal(injects[injects.length - 1].source.kind, 'team-message');
+  const advIdle = notifier.requestTakeover({
+    kind: 'advance',
+    entityKind: 'requirement',
+    taskId: 'req-demo-2',
+    title: '示例需求二',
+    summary: '待整单验收（切片已通过 2/2）',
+  });
+  assert.equal(advIdle.delivered, true);
+  assert.equal(advIdle.mode, 'followup');
+  assert.match(followups[followups.length - 1].content[0].text, /用户点选推进/);
+  assert.match(followups[followups.length - 1].content[0].text, /\[需求\] 示例需求二/);
+});
