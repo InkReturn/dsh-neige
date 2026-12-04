@@ -19,7 +19,7 @@ NeigeClient.Portal = function Portal({ children }) {
  * - 现代（chairman）：极简中枢指挥台（总经办）
  */
 NeigeClient.SealIcon = function SealIcon({ persona, size = 18 }) {
-  const activePersona = persona || NeigeClient.store?.get?.()?.snapshot?.settings?.persona || 'emperor';
+  const activePersona = persona || NeigeClient.store?.getState?.()?.snapshot?.settings?.persona || 'emperor';
   const svgProps = {
     width: size,
     height: size,
