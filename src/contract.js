@@ -75,14 +75,14 @@ export const DEFAULT_MODEL_POLICY = {
   guidanceText: '',
 };
 
-/** 默认 Worker 执行策略（与既有硬编码保护阈值完全一致）。 */
+/** 默认 Worker 执行策略（默认开启规则内模型顺序自动顶上，全耗尽再交秘书）。 */
 export const DEFAULT_WORKER_POLICY = {
   maxConcurrent: 4,
   maxStepsPerTurn: 120,
   singleToolRepeatLimit: 15,
   cycleToolRepeatRounds: 6,
   cwdConflictPolicy: 'block',
-  recoveryPolicy: 'secretary',
+  recoveryPolicy: 'auto_fallback',
   requireEvidenceForCode: true,
   allowSubagents: true,
   extraPrompt: '',

@@ -79,7 +79,7 @@ test('createEmptyState 返回契约规定的干净空账本', () => {
   assert.equal(s.settings.modelPolicy.workerDefault, null);
   assert.deepEqual(s.settings.modelPolicy.fallbackChain, []);
   assert.equal(s.settings.workerPolicy.maxConcurrent, 4);
-  assert.equal(s.settings.workerPolicy.recoveryPolicy, 'secretary');
+  assert.equal(s.settings.workerPolicy.recoveryPolicy, 'auto_fallback');
   for (const k of ['projects', 'workspaces', 'requirements', 'tasks', 'runs', 'decisions', 'commands', 'evidence', 'verifications', 'events', 'recentChanges', 'stackOrder', 'laterOrder']) {
     assert.deepEqual(s[k], [], `${k} 应为空数组`);
   }

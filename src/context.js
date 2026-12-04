@@ -151,9 +151,9 @@ export function buildSecretaryContext(state, opts = {}) {
   const fmtRoute = r => (r ? `${r.provider}/${r.model}${r.effort ? `(${r.effort})` : ''}` : '');
   const fmtStrat = (s) => {
     if (!s) return '';
-    if (s.mode === 'fixed') return `${s.name}[固定:${(s.defaultModels || []).map(fmtRoute).join('>') || '默认'}]`;
-    const ruleText = (s.rules || []).slice(0, 6).map(r => `${r.name}=${fmtRoute(r.models?.[0])}`).join(' | ');
-    const fbText = s.defaultModels?.length ? `兜底=${s.defaultModels.map(fmtRoute).join('>')}` : '';
+    if (s.mode === 'fixed') return `${s.name}[固定顺位:${(s.defaultModels || []).map(fmtRoute).join(' > ') || '默认'}]`;
+    const ruleText = (s.rules || []).slice(0, 6).map(r => `${r.name}=${(r.models || []).map(fmtRoute).join(' > ') || '未配'}`).join(' | ');
+    const fbText = s.defaultModels?.length ? `兜底=${s.defaultModels.map(fmtRoute).join(' > ')}` : '';
     return `${s.name}(${[ruleText, fbText].filter(Boolean).join(' ; ') || '未配模型'})`;
   };
   const policyLines = [];

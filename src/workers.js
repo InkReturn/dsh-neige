@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import {
+  recordChange,
   recordWorkerDecision,
   recordWorkerEvidence,
   recordWorkerProgress,
@@ -93,12 +94,12 @@ function detectToolLoop(recentTools, limits = {}) {
 }
 
 /**
- * 判断 Worker 报错文案是否属于可自动切模重试的通道/限流/额度类错误。
+ * 判断 Worker 报错文案是否属于可按规则顺序自动切另一中转/模型顶上的额度或通道故障。
  * @param {string} errText 错误摘要文本。
- * @returns {boolean} 命中限流/额度/通道故障返回 true。
+ * @returns {boolean} 命中限流、额度/余额不足、欠费、无可用渠道或上游通道故障返回 true。
  */
 function isQuotaOrTransientModelError(errText) {
-  return /429|quota|rate\s*limit|too\s*many\s*requests|额度|次数已用完|限流|overloaded|503|502|insufficient/i.test(String(errText || ''));
+  return /429|402|403|500|502|503|504|quota|rate\s*limit|too\s*many\s*requests|balance|billing|credit|exhausted|insufficient|no\s*available\s*channel|upstream|overloaded|bad\s*gateway|service\s*unavailable|ECONNRESET|ETIMEDOUT|fetch\s*failed|额度|余额不足|欠费|配额|次数已用完|限流|无可用渠道|渠道不可用|通道|服务不可用|负载/i.test(String(errText || ''));
 }
 
 let cachedInstallModelSelection = undefined;
@@ -405,21 +406,54 @@ export function createWorkerManager(ctx, store, options = {}) {
     const warnings = [];
     const llm = ctx.get('llm');
     // 2. 仅在宿主提供只读目录解析能力时预检；禁止调用任何全局 selectModel。
-    if (typeof llm?.resolveModelInfo === 'function') {
-      const info = await llm.resolveModelInfo(resolved.provider, resolved.model);
-      if (info?.provider && info.provider !== resolved.provider) {
-        throw new Error(`模型 Provider 大小写或路由不匹配：请求 ${resolved.provider}，目录为 ${info.provider}`);
+    //    若路由来自策略规则/兜底链（非用户本次显式单点指定 modelOverride），当首选路由目录预检不可用时自动按规则顺序试下一个备选。
+    const validateOneRoute = async (candidate) => {
+      if (typeof llm?.resolveModelInfo !== 'function') return { ...candidate, info: undefined };
+      const info = await llm.resolveModelInfo(candidate.provider, candidate.model);
+      if (info?.provider && info.provider !== candidate.provider) {
+        throw new Error(`模型 Provider 大小写或路由不匹配：请求 ${candidate.provider}，目录为 ${info.provider}`);
       }
       const catalogModelId = info?.id ?? info?.model;
-      if (catalogModelId && catalogModelId !== resolved.model) {
-        throw new Error(`模型 ID 大小写或路由不匹配：请求 ${resolved.model}，目录为 ${catalogModelId}`);
+      if (catalogModelId && catalogModelId !== candidate.model) {
+        throw new Error(`模型 ID 大小写或路由不匹配：请求 ${candidate.model}，目录为 ${catalogModelId}`);
       }
       const rawEfforts = info?.reasoning?.efforts ?? info?.reasoningEfforts ?? info?.efforts ?? info?.supportedReasoningEfforts;
       const efforts = Array.isArray(rawEfforts) ? rawEfforts.map(e => (typeof e === 'string' ? e : e?.id)).filter(Boolean) : null;
-      if (resolved.reasoningEffort && efforts && efforts.length > 0 && !efforts.includes(resolved.reasoningEffort)) {
-        throw new Error(`模型 ${resolved.provider}/${resolved.model} 不支持思考强度 ${resolved.reasoningEffort}`);
+      if (candidate.reasoningEffort && efforts && efforts.length > 0 && !efforts.includes(candidate.reasoningEffort)) {
+        throw new Error(`模型 ${candidate.provider}/${candidate.model} 不支持思考强度 ${candidate.reasoningEffort}`);
       }
-      resolved = { ...resolved, info, warnings };
+      return { ...candidate, info };
+    };
+
+    const allowPrecheckFallback = !modelOverride && mergedFallback.length > 1;
+    if (typeof llm?.resolveModelInfo === 'function') {
+      try {
+        const checked = await validateOneRoute(resolved);
+        resolved = { ...checked, warnings };
+      } catch (firstErr) {
+        if (!allowPrecheckFallback) throw firstErr;
+        warnings.push(`首选 ${resolved.provider}/${resolved.model} 预检不可用（${String(firstErr?.message ?? firstErr)}），按规则顺序尝试备选`);
+        let fallbackHit = null;
+        for (const alt of mergedFallback) {
+          if (alt.provider === resolved.provider && alt.model === resolved.model) continue;
+          const altNorm = normalizeModel(alt, `${resolved.source}→顺位备选`);
+          if (!altNorm) continue;
+          try {
+            fallbackHit = await validateOneRoute({
+              ...altNorm,
+              ...(strategy ? { strategyId: strategy.id, strategyName: strategy.name } : {}),
+              ...(matchedRule ? { ruleId: matchedRule.id, ruleName: matchedRule.name } : {}),
+              fallbackChain: mergedFallback,
+            });
+            warnings.push(`已自动顺位切换至备选 ${altNorm.provider}/${altNorm.model}`);
+            break;
+          } catch (altErr) {
+            warnings.push(`备选 ${altNorm.provider}/${altNorm.model} 预检跳过（${String(altErr?.message ?? altErr)}）`);
+          }
+        }
+        if (!fallbackHit) throw firstErr;
+        resolved = { ...fallbackHit, warnings };
+      }
     }
     // 3. 项目策略文本只作为审计说明保留，绝不自动扩权或修改模型池。
     if (project?.policy || project?.policyText) warnings.push('项目存在模型策略文本；本次仍按显式结构化路由派发');
@@ -942,40 +976,56 @@ export function createWorkerManager(ctx, store, options = {}) {
               ...(mpNow.fallbackChain || []),
             ]);
 
-            // 策略分支 1：开启 auto_fallback 且属于通道/限流/额度类错误（非熔断），按规则链 → 策略兜底链 → 全局转移链自动原地换模续跑。
-            if (!wasCircuitBreak && wpNow.recoveryPolicy === 'auto_fallback' && isQuotaOrTransientModelError(errMsg) && effectiveFallbackChain.length > 0) {
+            // 策略分支 1：只要未设为停在异常态(pause)，且命中规则/策略配置了有序备选模型链，遇到额度/限流/中转故障时优先按顺序自动切换下一中转顶上。
+            const hasOrderedFallback = effectiveFallbackChain.length > 1
+              || (effectiveFallbackChain.length === 1 && wpNow.recoveryPolicy === 'auto_fallback');
+            const shouldTryAutoFallback = !wasCircuitBreak
+              && wpNow.recoveryPolicy !== 'pause'
+              && isQuotaOrTransientModelError(errMsg)
+              && hasOrderedFallback;
+            let triedSummary = '';
+            if (shouldTryAutoFallback) {
               const curKey = `${latestRun?.boundModel?.provider || latestRun?.requestedModel?.provider || ''}/${latestRun?.boundModel?.model || latestRun?.requestedModel?.model || ''}`;
               const triedSet = new Set(Array.isArray(latestRun?._autoFallbackTried) ? latestRun._autoFallbackTried : []);
               if (curKey !== '/') triedSet.add(curKey);
-              const nextRoute = effectiveFallbackChain.find(r => !triedSet.has(`${r.provider}/${r.model}`));
-              if (nextRoute) {
+              for (const nextRoute of effectiveFallbackChain) {
+                const nextKey = `${nextRoute.provider}/${nextRoute.model}`;
+                if (triedSet.has(nextKey)) continue;
+                triedSet.add(nextKey);
                 try {
                   await bgMutate(s => {
                     const r = s.runs.find(x => x.id === run.id);
-                    if (r) r._autoFallbackTried = [...triedSet, `${nextRoute.provider}/${nextRoute.model}`];
+                    if (r) r._autoFallbackTried = [...triedSet];
                     return { ok: true };
                   });
-                  await switchRunModel({
+                  const sw = await switchRunModel({
                     runId: run.id,
                     modelOverride: nextRoute,
                     resume: true,
-                    instruction: `上一模型遇到通道/限流故障（${String(errMsg).slice(0, 120)}），已按故障转移策略自动切换模型继续执行。`,
+                    instruction: `上一模型遇到额度/中转异常（${String(errMsg).slice(0, 120)}），已按规则模型顺序自动切换至 ${nextKey} 顶上续跑。`,
                   });
-                  return;
-                } catch { /* 自动切换失败时自然回落给首辅接手 */ }
+                  if (sw?.ok !== false) {
+                    await bgMutate(s => {
+                      recordChange(s, `「${latestTask.title}」因额度/通道异常，已按规则顺序自动切换至 ${nextKey} 续跑`);
+                      return { ok: true };
+                    });
+                    return;
+                  }
+                } catch { /* 该备选不可用时继续尝试规则链里的下一位 */ }
               }
+              if (triedSet.size > 0) triedSummary = `（已按规则顺序尝试完 ${triedSet.size} 个候选：${[...triedSet].join(' → ')}）`;
             }
 
             // 策略分支 2：recoveryPolicy === 'pause' 时仅停留在错误态与待办栈，不自动唤醒首辅重排。
             if (!wasCircuitBreak && wpNow.recoveryPolicy === 'pause') return;
 
-            // 策略分支 3：默认交首辅研判接手（区分熔断止损 circuit_break 与执行故障 recovery）。
+            // 策略分支 3：规则链全部耗尽或非通道类报错，交首辅研判接手（区分熔断止损 circuit_break 与执行故障 recovery）。
             notifier?.notify({
               kind: wasCircuitBreak ? 'circuit_break' : 'recovery',
               taskId: task.id,
               runId: run.id,
               title: latestTask.title,
-              summary: String(errMsg),
+              summary: `${String(errMsg)}${triedSummary}`,
             });
           });
         } else {
@@ -1619,9 +1669,15 @@ export function createWorkerManager(ctx, store, options = {}) {
         }
       }
       if (curRun) {
+        const prevMeta = curRun.requestedModel || {};
         curRun.sessionId = entry.sessionId;
         curRun.requested = modelLabel;
-        curRun.requestedModel = { ...selection, source: '原地换模' };
+        curRun.requestedModel = {
+          ...selection,
+          source: '原地换模',
+          ...(prevMeta.strategyName ? { strategyName: prevMeta.strategyName } : {}),
+          ...(prevMeta.ruleName ? { ruleName: prevMeta.ruleName } : {}),
+        };
         if (resume && wasStopped && !blockedByPending) {
           curRun.status = 'running';
           curRun.workerPresence = 'present';

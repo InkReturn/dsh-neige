@@ -2431,6 +2431,13 @@ NeigeClient.ModelChainEditor = function ModelChainEditor({
     onChange(next);
   };
 
+  const moveDown = (idx) => {
+    if (idx >= (models || []).length - 1) return;
+    const next = [...(models || [])];
+    [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+    onChange(next);
+  };
+
   const removeAt = (idx) => {
     onChange((models || []).filter((_, i) => i !== idx));
   };
@@ -2441,7 +2448,7 @@ NeigeClient.ModelChainEditor = function ModelChainEditor({
         const meta = catalogByKey.get(`${item.provider}::${item.model}`);
         const efforts = Array.isArray(meta?.efforts) && meta.efforts.length > 0 ? meta.efforts : ['low', 'medium', 'high', 'max'];
         return h('div', { key: `${item.provider}/${item.model}/${idx}`, className: 'ng-chain-item' },
-          !single ? h('span', { className: 'ng-scard-idx' }, `#${idx + 1}`) : null,
+          !single ? h('span', { className: `ng-tag${idx === 0 ? ' run' : ''}`, style: { flex: 'none' } }, idx === 0 ? '#1 首选' : `#${idx + 1} 备选`) : null,
           h('span', { className: 'ng-mono ng-grow ng-truncate', title: `${item.provider}/${item.model}` },
             meta ? `${meta.providerName} / ${meta.name}` : `${item.provider}/${item.model}`),
           h('select', {
@@ -2454,6 +2461,7 @@ NeigeClient.ModelChainEditor = function ModelChainEditor({
             h('option', { value: '' }, '默认强度'),
             efforts.map((ef) => h('option', { key: ef, value: ef }, ef))),
           !single && idx > 0 ? h('button', { type: 'button', className: 'ng-link', onClick: () => moveUp(idx) }, '上移') : null,
+          !single && idx < models.length - 1 ? h('button', { type: 'button', className: 'ng-link', onClick: () => moveDown(idx) }, '下移') : null,
           h('button', { type: 'button', className: 'ng-link', onClick: () => removeAt(idx) }, '移除'));
       })) : null,
 
@@ -2565,7 +2573,7 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
       singleToolRepeatLimit: wp.singleToolRepeatLimit ?? 15,
       cycleToolRepeatRounds: wp.cycleToolRepeatRounds ?? 6,
       cwdConflictPolicy: wp.cwdConflictPolicy || 'block',
-      recoveryPolicy: wp.recoveryPolicy || 'secretary',
+      recoveryPolicy: wp.recoveryPolicy || 'auto_fallback',
       requireEvidenceForCode: wp.requireEvidenceForCode !== false,
       allowSubagents: wp.allowSubagents !== false,
       extraPrompt: wp.extraPrompt || '',
@@ -2838,10 +2846,15 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
                     rules: p.rules.map((x, i) => (i === rIdx ? { ...x, keywordsText: e.target.value } : x)),
                   })),
                 }),
+                h('div', { className: 'ng-row', style: { justifyContent: 'space-between', fontSize: 11.5 } },
+                  h('span', { className: 'ng-muted' }, '模型顺位（#1 首选没额度/限流时自动切 #2、#3 另一中转顶上）'),
+                  (rule.models || []).length >= 2
+                    ? h('span', { className: 'ng-tag ok' }, `${rule.models.length} 级容灾`)
+                    : ((rule.models || []).length === 1 ? h('span', { className: 'ng-tag warn' }, '单中转·建议加备选') : null)),
                 h(NeigeClient.ModelChainEditor, {
                   models: rule.models,
                   modelGroups,
-                  placeholder: '+ 搜索并选择本规则的优先模型链…',
+                  placeholder: '+ 搜索并按优先顺序添加首选与备选中转模型…',
                   onChange: (nextModels) => setEditingStrat((p) => ({
                     ...p,
                     rules: p.rules.map((x, i) => (i === rIdx ? { ...x, models: nextModels } : x)),
@@ -2945,9 +2958,9 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
                 s.description ? h('div', { className: 'ng-muted' }, s.description) : null,
                 h('div', { className: 'ng-strat-chips' },
                   (s.rules || []).map((r) => h('span', { key: r.id, className: 'ng-metric-pill' },
-                    `${r.name}: ${r.models?.[0] ? `${r.models[0].model}${r.models.length > 1 ? ` +${r.models.length - 1}` : ''}` : '未选模型'}`)),
+                    `${r.name}: ${(r.models || []).length > 0 ? r.models.map((m) => `${m.provider}/${m.model}`).join(' → ') : '未选模型'}`)),
                   (s.defaultModels || []).length > 0
-                    ? h('span', { className: 'ng-metric-pill' }, `${s.mode === 'fixed' ? '固定' : '兜底'}: ${s.defaultModels.map((m) => m.model).join(' → ')}`)
+                    ? h('span', { className: 'ng-metric-pill' }, `${s.mode === 'fixed' ? '固定顺位' : '兜底顺位'}: ${s.defaultModels.map((m) => `${m.provider}/${m.model}`).join(' → ')}`)
                     : null,
                   boundProjects.map((bp) => h('span', { key: bp.id, className: 'ng-proj-chip' }, `绑定:${bp.short || bp.name}`))));
             }))
@@ -3040,14 +3053,14 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
             h('option', { value: 'worktree_hint' }, '提示开独立 Worktree'),
             h('option', { value: 'serial' }, '自动放行同目录'))),
         h('label', { className: 'ng-field' },
-          h('span', null, '限流 / 中断恢复策略'),
+          h('span', null, '限流 / 没额度恢复策略'),
           h('select', {
             className: 'ng-select',
             value: wpDraft.recoveryPolicy,
             onChange: (e) => setWpDraft((p) => ({ ...p, recoveryPolicy: e.target.value })),
           },
-            h('option', { value: 'secretary' }, '交秘书接手重排（推荐）'),
-            h('option', { value: 'auto_fallback' }, '先按转移链自动换模续跑'),
+            h('option', { value: 'auto_fallback' }, '按规则顺位自动换中转顶上，全耗尽再交秘书（推荐）'),
+            h('option', { value: 'secretary' }, '优先规则顺位顶上 / 无备选时交秘书重排'),
             h('option', { value: 'pause' }, '停在异常态等人工')))),
 
       h('div', { className: 'ng-row', style: { gap: 16, flexWrap: 'wrap' } },

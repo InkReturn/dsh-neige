@@ -979,3 +979,82 @@ test('命名策略自定义规则关键词匹配、项目专属策略绑定覆�
   const filtered2 = filter2([{ name: 'read' }, { name: 'subagent' }]);
   assert.deepEqual(filtered2.map(x => x.name), ['read'], '项目策略 allowSubagents=false 应覆盖全局 allowSubagents=true');
 });
+
+test('规则多中转顺位容灾：预检不可用自动跳顺位 + 运行中连续余额不足依次顶上直至兜底', async (t) => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+
+  // 覆写 llm.resolveModelInfo：模拟 relay-a 下线不可用，relay-b/relay-c/relay-d 均可用。
+  const origGet = runtime.ctx.get.bind(runtime.ctx);
+  runtime.ctx.get = (name) => {
+    if (name === 'llm') {
+      return {
+        resolveModelInfo: async (provider, model) => {
+          if (provider === 'relay-a') throw new Error('relay-a 渠道已停用');
+          return { provider, model, reasoningEfforts: ['high', 'max'] };
+        },
+        listProviders: () => [],
+      };
+    }
+    return origGet(name);
+  };
+
+  await runtime.store.mutate(s => {
+    applyAction(s, 'settings.update', {
+      modelPolicy: {
+        defaultStrategyId: 'strat-relay',
+        strategies: [{
+          id: 'strat-relay',
+          name: '多中转高可用策略',
+          mode: 'rules',
+          rules: [{
+            id: 'r-dev',
+            name: '日常编码',
+            keywords: ['接口', '代码'],
+            models: [
+              { provider: 'relay-a', model: 'kimi-k3.1-pro', effort: 'high' },
+              { provider: 'relay-b', model: 'kimi-k3.1-pro', effort: 'high' },
+              { provider: 'relay-c', model: 'kimi-k3.1-pro', effort: 'max' },
+            ],
+          }],
+          defaultModels: [{ provider: 'relay-d', model: 'qwen4-max', effort: 'high' }],
+        }],
+      },
+      // 即使用户未单独改过 Worker 策略，默认 auto_fallback + 规则多模型顺位即可自动顶上。
+    });
+    return { ok: true };
+  });
+
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const dispatchTool = tools.find(item => item.name === 'neige_dispatch_task');
+
+  // 1. 派发前预检发现 #1 relay-a 不可用，自动跳过并直接使用 #2 relay-b。
+  const disp = await dispatchTool.execute({ title: '编写订单接口代码', cwd: 'D:/Dev/api' }, { agent: { id: 'main-session' } });
+  assert.equal(disp.ok, true);
+  const run = runtime.store.getState().runs.find(r => r.id === disp.data.run.id);
+  assert.equal(run.requestedModel.provider, 'relay-b', '预检失败时应自动顺位使用 #2 relay-b');
+  assert.equal(run.requestedModel.ruleName, '日常编码');
+
+  // 2. 运行中 relay-b 报「余额不足」，自动按规则顺序切至 #3 relay-c 续跑，并保留 ruleName。
+  const agent = runtime.host.agents.get(run.sessionId).agent;
+  runtime.host.emitSession(run.sessionId, 'turn/start', { turn: 1 });
+  runtime.host.emitSession(run.sessionId, 'turn/end', {
+    turn: 1,
+    reason: { kind: 'error', error: { code: '402', message: '余额不足，请充值' } },
+  });
+  await waitFor(() => agent.inbox.length >= 2);
+  let cur = runtime.store.getState().runs.find(r => r.id === run.id);
+  assert.equal(cur.requestedModel.provider, 'relay-c', '余额不足应自动切到 #3 relay-c');
+  assert.equal(cur.requestedModel.ruleName, '日常编码', '换模后应保留规则名');
+
+  // 3. relay-c 再报「no available channel」，自动落到策略兜底 relay-d/qwen4-max 顶上。
+  runtime.host.emitSession(run.sessionId, 'turn/start', { turn: 2 });
+  runtime.host.emitSession(run.sessionId, 'turn/end', {
+    turn: 2,
+    reason: { kind: 'error', error: { message: '503 no available channel' } },
+  });
+  await waitFor(() => agent.inbox.length >= 3);
+  cur = runtime.store.getState().runs.find(r => r.id === run.id);
+  assert.equal(cur.requestedModel.provider, 'relay-d', '规则链耗尽后应自动切到策略兜底 relay-d');
+  assert.equal(cur.requestedModel.model, 'qwen4-max');
+});
