@@ -12,6 +12,7 @@ import {
   updateCommandDelivery,
   reconcileRunningRuns,
 } from './reducer.js';
+import { normalizeModelPolicy, normalizeWorkerPolicy } from './contract.js';
 
 const WORKER_PROMPT = `你是后台独立执行 Worker，只在当前指派任务的授权范围内工作。
 - 仅专注完成本任务及其目标，不直接管理全局项目账本。
@@ -50,20 +51,23 @@ function formatTurnEndError(reason) {
 /**
  * 检测当前回合工具调用序列是否陷入机械死循环（单一工具连续重复，或 2~3 工具周期连续重复）。
  * @param {string[]} recentTools 当前回合按时间顺序记录的近期工具名列表。
+ * @param {{singleToolRepeatLimit?:number,cycleToolRepeatRounds?:number}} [limits] 可选策略阈值覆盖。
  * @returns {string|null} 命中死循环时返回可读熔断原因；正常返回 null。
  */
-function detectToolLoop(recentTools) {
+function detectToolLoop(recentTools, limits = {}) {
+  const singleLimit = Number.isFinite(Number(limits.singleToolRepeatLimit)) ? Number(limits.singleToolRepeatLimit) : SINGLE_TOOL_REPEAT_LIMIT;
+  const cycleRounds = Number.isFinite(Number(limits.cycleToolRepeatRounds)) ? Number(limits.cycleToolRepeatRounds) : CYCLE_TOOL_REPEAT_ROUNDS;
   const n = recentTools.length;
-  // 1. 检测单一工具连续重复 >= 15 次（如同一工具无休止失败重试）。
-  if (n >= SINGLE_TOOL_REPEAT_LIMIT) {
-    const tail = recentTools.slice(-SINGLE_TOOL_REPEAT_LIMIT);
+  // 1. 检测单一工具连续重复 >= singleLimit 次（如同一工具无休止失败重试）。
+  if (n >= singleLimit) {
+    const tail = recentTools.slice(-singleLimit);
     if (tail.every(name => name === tail[0])) {
-      return `触发工具死循环熔断：连续重复调用 ${tail[0]} 达 ${SINGLE_TOOL_REPEAT_LIMIT} 次，已强制中止止损`;
+      return `触发工具死循环熔断：连续重复调用 ${tail[0]} 达 ${singleLimit} 次，已强制中止止损`;
     }
   }
-  // 2. 检测长度 2~3 的固定工具序列连续重复 >= 6 轮（如 launch_app -> get_window_state -> kill_app）。
+  // 2. 检测长度 2~3 的固定工具序列连续重复 >= cycleRounds 轮（如 launch_app -> get_window_state -> kill_app）。
   for (const period of [2, 3]) {
-    const windowSize = period * CYCLE_TOOL_REPEAT_ROUNDS;
+    const windowSize = period * cycleRounds;
     if (n < windowSize) continue;
     const tail = recentTools.slice(-windowSize);
     const pattern = tail.slice(0, period);
@@ -75,10 +79,19 @@ function detectToolLoop(recentTools) {
       if (tail[i] !== pattern[i % period]) { matched = false; break; }
     }
     if (matched) {
-      return `触发周期死循环熔断：连续 ${CYCLE_TOOL_REPEAT_ROUNDS} 轮重复执行「${pattern.join(' → ')}」，已强制中止防耗尽额度`;
+      return `触发周期死循环熔断：连续 ${cycleRounds} 轮重复执行「${pattern.join(' → ')}」，已强制中止防耗尽额度`;
     }
   }
   return null;
+}
+
+/**
+ * 判断 Worker 报错文案是否属于可自动切模重试的通道/限流/额度类错误。
+ * @param {string} errText 错误摘要文本。
+ * @returns {boolean} 命中限流/额度/通道故障返回 true。
+ */
+function isQuotaOrTransientModelError(errText) {
+  return /429|quota|rate\s*limit|too\s*many\s*requests|额度|次数已用完|限流|overloaded|503|502|insufficient/i.test(String(errText || ''));
 }
 
 let cachedInstallModelSelection = undefined;
@@ -297,18 +310,27 @@ export function createWorkerManager(ctx, store, options = {}) {
 
   /**
    * 解析本次 Worker 的精确模型路由并做只读目录预检。
-   * @param {object} task 任务实体，提供 task.modelOverride。
-   * @param {object|null} [project] 项目实体，当前仅用于审计来源，不解析自由文本成路由。
+   * 优先级：对话临时指定 > 场景分流档位(modelTier) > 任务长期指定 > 项目专属默认 > Worker全局默认 > 宿主全局默认。
+   * @param {object} task 任务实体，提供 task.modelOverride / task.modelTier。
+   * @param {object|null} [project] 项目实体，提供 project.id 查 projectOverrides。
    * @param {object|null} [modelOverride] 主会话本次对话临时指定的 provider/model/effort。
+   * @param {string|null} [modelTier] 可选场景分流档位键（light/coding/reasoning/vision）。
    * @returns {Promise<{provider:string,model:string,reasoningEffort?:string,source:string,info?:object,warnings:string[]}|null>}
    *   规范化模型配置；无任何可用配置时返回 null，让宿主继承自身默认绑定。
    * @throws {Error} 目录明确拒绝该精确大小写路由或 effort 时抛错，绝不静默改写模型。
    */
-  async function resolveWorkerModel(task, project = null, modelOverride = null) {
-    // 1. 按对话临时指定 > 任务长期覆盖 > 全局默认选择解析，不读取项目文本伪造结构化路由。
+  async function resolveWorkerModel(task, project = null, modelOverride = null, modelTier = null) {
+    // 1. 按 6 级结构化优先级解析，绝不把自由文本解析成模型授权。
+    const mp = normalizeModelPolicy(store.getState()?.settings?.modelPolicy);
+    const tierKey = String(modelTier || task?.modelTier || '').trim();
+    const tierRoute = tierKey ? mp.tiers?.[tierKey] : null;
+    const projectRoute = project?.id ? mp.projectOverrides?.[project.id] : null;
     const globalSelection = ctx.get('agentDefaultModel')?.currentSelection?.();
     let resolved = normalizeModel(modelOverride, '对话临时指定')
+      ?? normalizeModel(tierRoute, `场景档位:${tierKey}`)
       ?? normalizeModel(task?.modelOverride, '任务长期指定')
+      ?? normalizeModel(projectRoute, `项目默认:${project?.short || project?.name || project?.id}`)
+      ?? normalizeModel(mp.workerDefault, 'Worker默认策略')
       ?? normalizeModel(globalSelection, '全局默认');
     if (!resolved) return null;
     const warnings = [];
@@ -705,8 +727,10 @@ export function createWorkerManager(ctx, store, options = {}) {
         const prevHot = hotTelemetry.get(run.id);
         const nextSteps = (prevHot?.steps ?? curRun?.steps ?? 0) + 1;
         const nextTokens = usage.totalTokens ?? usage.total ?? prevHot?.tokens ?? curRun?.tokens;
+        const wpNow = normalizeWorkerPolicy(store.getState()?.settings?.workerPolicy);
+        const stepLimit = options.maxStepsPerTurn ?? wpNow.maxStepsPerTurn ?? maxStepsPerTurn;
         turnSteps += 1;
-        if (turnSteps >= maxStepsPerTurn) {
+        if (turnSteps >= stepLimit) {
           triggerCircuitBreaker(`触发单回合步数上限熔断（已达 ${turnSteps} 步），已强制中止防耗尽额度`);
         }
         updateHotTelemetry(run.id, {
@@ -751,9 +775,14 @@ export function createWorkerManager(ctx, store, options = {}) {
       if (event.type === 'tool/call') {
         const messageId = turnCommands.get(data.turn);
         if (data.name) {
+          const wpNow = normalizeWorkerPolicy(store.getState()?.settings?.workerPolicy);
           recentTools.push(String(data.name));
-          if (recentTools.length > 36) recentTools = recentTools.slice(-36);
-          const loopReason = detectToolLoop(recentTools);
+          const maxWindow = Math.max(36, wpNow.singleToolRepeatLimit + 4, wpNow.cycleToolRepeatRounds * 3 + 4);
+          if (recentTools.length > maxWindow) recentTools = recentTools.slice(-maxWindow);
+          const loopReason = detectToolLoop(recentTools, {
+            singleToolRepeatLimit: wpNow.singleToolRepeatLimit,
+            cycleToolRepeatRounds: wpNow.cycleToolRepeatRounds,
+          });
           if (loopReason) triggerCircuitBreaker(loopReason);
         }
         updateHotTelemetry(run.id, {
@@ -829,19 +858,49 @@ export function createWorkerManager(ctx, store, options = {}) {
                 ],
             });
             return { ok: true };
-          }).then(() => {
-            if (!disposed) {
-              const latestTask = store.getState().tasks.find(t => t.id === task.id) || task;
-              // 区分熔断止损（circuit_break：需先查根因/缩范围）与执行故障/额度耗尽（recovery：首辅优先原地换可用渠道续跑，全部耗尽再请示用户），
-              // 绝不把 429/403 伪装成「Worker 业务提问（decision）」。
-              notifier?.notify({
-                kind: wasCircuitBreak ? 'circuit_break' : 'recovery',
-                taskId: task.id,
-                runId: run.id,
-                title: latestTask.title,
-                summary: String(errMsg),
-              });
+          }).then(async () => {
+            if (disposed) return;
+            const snapState = store.getState();
+            const latestTask = snapState.tasks.find(t => t.id === task.id) || task;
+            const latestRun = snapState.runs.find(r => r.id === run.id) || run;
+            const wpNow = normalizeWorkerPolicy(snapState.settings?.workerPolicy);
+            const mpNow = normalizeModelPolicy(snapState.settings?.modelPolicy);
+
+            // 策略分支 1：开启 auto_fallback 且属于通道/限流/额度类错误（非熔断），按故障转移链自动原地换模续跑。
+            if (!wasCircuitBreak && wpNow.recoveryPolicy === 'auto_fallback' && isQuotaOrTransientModelError(errMsg) && mpNow.fallbackChain.length > 0) {
+              const curKey = `${latestRun?.boundModel?.provider || latestRun?.requestedModel?.provider || ''}/${latestRun?.boundModel?.model || latestRun?.requestedModel?.model || ''}`;
+              const triedSet = new Set(Array.isArray(latestRun?._autoFallbackTried) ? latestRun._autoFallbackTried : []);
+              if (curKey !== '/') triedSet.add(curKey);
+              const nextRoute = mpNow.fallbackChain.find(r => !triedSet.has(`${r.provider}/${r.model}`));
+              if (nextRoute) {
+                try {
+                  await bgMutate(s => {
+                    const r = s.runs.find(x => x.id === run.id);
+                    if (r) r._autoFallbackTried = [...triedSet, `${nextRoute.provider}/${nextRoute.model}`];
+                    return { ok: true };
+                  });
+                  await switchRunModel({
+                    runId: run.id,
+                    modelOverride: nextRoute,
+                    resume: true,
+                    instruction: `上一模型遇到通道/限流故障（${String(errMsg).slice(0, 120)}），已按故障转移策略自动切换模型继续执行。`,
+                  });
+                  return;
+                } catch { /* 自动切换失败时自然回落给首辅接手 */ }
+              }
             }
+
+            // 策略分支 2：recoveryPolicy === 'pause' 时仅停留在错误态与待办栈，不自动唤醒首辅重排。
+            if (!wasCircuitBreak && wpNow.recoveryPolicy === 'pause') return;
+
+            // 策略分支 3：默认交首辅研判接手（区分熔断止损 circuit_break 与执行故障 recovery）。
+            notifier?.notify({
+              kind: wasCircuitBreak ? 'circuit_break' : 'recovery',
+              taskId: task.id,
+              runId: run.id,
+              title: latestTask.title,
+              summary: String(errMsg),
+            });
           });
         } else {
           // 正常回合结束：把内存热遥测落盘，若无挂起请示/原生问询则自动收口为 completed 并触发分情况通知。
@@ -890,9 +949,37 @@ export function createWorkerManager(ctx, store, options = {}) {
       }
     }));
 
-    // 3.6 Worker 私有提示词只描述交账与协同契约，不包含主秘书账本上下文。
+    // 3.6 Worker 私有提示词：动态合并交账契约 + Worker 策略开关 + 用户自定义全局补充纪律。
+    // 3.7 当策略禁止 Worker 派生下级子代理时，在工具过滤层硬拦截 subagent 相关工具。
+    const WORKER_SUBAGENT_TOOLS = new Set(['subagent', 'subagent_fork', 'delegate_with_policy', 'workflow']);
+    if (typeof agentCtx.on === 'function') {
+      track(agentCtx.on('tools/filter', (list) => {
+        if (!Array.isArray(list)) return list;
+        const wp = normalizeWorkerPolicy(store.getState()?.settings?.workerPolicy);
+        if (wp.allowSubagents) return list;
+        return list.filter(t => !WORKER_SUBAGENT_TOOLS.has(t?.name));
+      }));
+    }
     try {
-      track(agentCtx.systemPrompt?.section?.({ name: 'neige:worker-contract', order: 1, text: WORKER_PROMPT, interpolate: false }));
+      track(agentCtx.systemPrompt?.section?.({
+        name: 'neige:worker-contract',
+        order: 1,
+        text: () => {
+          const wp = normalizeWorkerPolicy(store.getState()?.settings?.workerPolicy);
+          const parts = [WORKER_PROMPT];
+          if (!wp.allowSubagents) {
+            parts.push('- **禁止派生下级子代理**：本次策略已关闭子代理委派，请勿调用 subagent / subagent_fork / delegate_with_policy / workflow，所有工作在当前 Worker 内直接完成。');
+          }
+          if (!wp.requireEvidenceForCode) {
+            parts.push('- 本次策略已放宽代码证据提交要求，如实写清改动与验证结论即可，不强制逐条提交 neige_submit_evidence。');
+          }
+          if (wp.extraPrompt) {
+            parts.push(`【全局 Worker 补充纪律（用户配置）】\n${wp.extraPrompt}`);
+          }
+          return parts.join('\n\n');
+        },
+        interpolate: false,
+      }));
     } catch { /* 忽略重复 section */ }
   }
 
@@ -1156,7 +1243,7 @@ export function createWorkerManager(ctx, store, options = {}) {
       }
       if ((sideEffect.type === 'worker.dispatch' || sideEffect.type === 'worker.sendCommand') && run && task) {
         const project = state.projects.find(item => item.id === task.projectId);
-        const modelConfig = await resolveWorkerModel(task, project, sideEffect.modelOverride);
+        const modelConfig = await resolveWorkerModel(task, project, sideEffect.modelOverride, sideEffect.modelTier);
         entry = await ensureWorker(task, run, modelConfig);
       }
       const agent = entry?.agent ?? entry?.handle?.agent ?? entry?.handle;

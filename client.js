@@ -449,6 +449,14 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
 }
 .ng-persona-opt:hover { background: var(--ng-hover); }
 .ng-persona-opt.active { border-color: var(--dsw-alias-border-selected, var(--ng-accent)); background: var(--ng-accent-soft); }
+.ng-policy-grid { display: flex; flex-direction: column; gap: 6px; }
+.ng-policy-row { display: flex; align-items: center; gap: 8px; }
+.ng-policy-lbl { width: 120px; flex: none; font-size: 12px; color: var(--ng-muted); }
+.ng-chain-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
+.ng-chain-item {
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+  border: 1px solid var(--ng-line); border-radius: var(--ng-radius-xs); background: var(--ng-bg); font-size: 12px;
+}
 
 /* 弹窗与 Toast（遵循官方遮罩 --dsw-alias-bg-mask-3 不模糊背景，Toast 用 --dsw-alias-toast-*） */
 .ng-backdrop {
@@ -846,15 +854,42 @@ NeigeClient.Portal = function Portal({ children }) {
   return children;
 };
 
-NeigeClient.SealIcon = function SealIcon({ size = 20 }) {
-  return h('img', {
-    src: '/api/neige/icon.png',
+/**
+ * 品牌矢量图标（纯 currentColor 线性 SVG，自动跟随 DSH 亮/暗主题与侧栏高亮色）：
+ * - 朝堂（emperor）：极简重檐阁楼（御书房 / 内阁）
+ * - 现代（chairman）：极简中枢指挥台（总经办）
+ */
+NeigeClient.SealIcon = function SealIcon({ persona, size = 18 }) {
+  const activePersona = persona || NeigeClient.store?.get?.()?.snapshot?.settings?.persona || 'emperor';
+  const svgProps = {
     width: size,
     height: size,
-    alt: '',
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.75,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
     'aria-hidden': true,
-    style: { width: size, height: size, display: 'block', flex: 'none', objectFit: 'contain', borderRadius: 4 },
-  });
+    style: { width: size, height: size, display: 'block', flex: 'none' },
+  };
+  if (activePersona === 'chairman') {
+    return h('svg', svgProps,
+      h('rect', { x: 3, y: 4, width: 18, height: 12, rx: 2.2 }),
+      h('path', { d: 'M7 9.5h4' }),
+      h('path', { d: 'M7 12.5h2.5' }),
+      h('circle', { cx: 15.5, cy: 10.5, r: 2 }),
+      h('path', { d: 'M9 20h6' }),
+      h('path', { d: 'M12 16v4' }));
+  }
+  return h('svg', svgProps,
+    h('path', { d: 'M4 10.5 12 4.5l8 6' }),
+    h('path', { d: 'M6 10.5h12' }),
+    h('path', { d: 'M7.5 10.5v7.5' }),
+    h('path', { d: 'M12 10.5v7.5' }),
+    h('path', { d: 'M16.5 10.5v7.5' }),
+    h('path', { d: 'M4.5 18h15' }),
+    h('path', { d: 'M3.5 20.5h17' }));
 };
 
 /** 归档清案图标（简洁线性收纳匣 SVG，替代原始 emoji）。 */
@@ -2183,7 +2218,7 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
   return h('div', { className: 'ng-root ng-shell', 'data-ng-persona': persona },
     h('header', { className: 'ng-topbar' },
       h('div', { className: 'ng-brand' },
-        h(NeigeClient.SealIcon, { size: 24 }),
+        h(NeigeClient.SealIcon, { persona, size: 20 }),
         h('span', { className: 'ng-brand-name' }, L.office)),
       h('nav', { className: 'ng-tabs', 'aria-label': '工作台视图' },
         h('button', { className: `ng-tab${view === 'chat' ? ' active' : ''}`, onClick: () => switchView('chat') }, L.tabChat),
@@ -2231,18 +2266,104 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
 };
 
 /** 6. 规制 / 设置配置区（同时服务顶栏弹窗与 DSH 原生设置页 settings.section）。 */
+NeigeClient.ModelRouteSelect = function ModelRouteSelect({ value, modelOptions, placeholder = '继承上级默认', onChange }) {
+  const curKey = value?.provider && value?.model ? `${value.provider}::${value.model}` : '';
+  return h('div', { className: 'ng-row', style: { gap: 6, flex: 1, minWidth: 0 } },
+    h('select', {
+      className: 'ng-select ng-grow',
+      value: curKey,
+      onChange: (e) => {
+        const key = e.target.value;
+        if (!key) { onChange(null); return; }
+        const [provider, model] = key.split('::');
+        onChange({ provider, model, ...(value?.effort ? { effort: value.effort } : {}) });
+      },
+    },
+      h('option', { value: '' }, placeholder),
+      curKey && !modelOptions.some((m) => m.key === curKey)
+        ? h('option', { value: curKey }, `${value.provider} / ${value.model}（自定义）`)
+        : null,
+      modelOptions.map((m) => h('option', { key: m.key, value: m.key }, m.label))),
+    curKey ? h('select', {
+      className: 'ng-select',
+      style: { width: 88, flex: 'none' },
+      value: value?.effort || '',
+      onChange: (e) => onChange({ provider: value.provider, model: value.model, ...(e.target.value ? { effort: e.target.value } : {}) }),
+      'aria-label': '思考强度',
+    },
+      h('option', { value: '' }, '默认强度'),
+      h('option', { value: 'low' }, 'low'),
+      h('option', { value: 'medium' }, 'medium'),
+      h('option', { value: 'high' }, 'high'),
+      h('option', { value: 'max' }, 'max')) : null);
+};
+
 NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
   const { snapshot, busy, act, ensureSecretary, secretaryLoading } = NeigeClient.useNeige();
   const [wsInput, setWsInput] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [mpDraft, setMpDraft] = useState(null);
+  const [wpDraft, setWpDraft] = useState(null);
+  const [projPick, setProjPick] = useState('');
 
   const H = NeigeClient.helpers;
   const persona = H.personaOf(snapshot);
   const secInfo = snapshot?.secretary || {};
 
+  const modelOptions = useMemo(() => {
+    const raw = Array.isArray(snapshot?.modelCatalog) ? snapshot.modelCatalog : [];
+    const list = [];
+    for (const g of raw) {
+      const provider = g?.id || g?.provider || (typeof g === 'string' ? g : '');
+      const models = Array.isArray(g?.models) ? g.models : [];
+      for (const m of models) {
+        const modelId = typeof m === 'string' ? m : (m?.id || m?.model || '');
+        if (!provider || !modelId) continue;
+        list.push({
+          key: `${provider}::${modelId}`,
+          provider,
+          model: modelId,
+          label: `${g.name || provider} / ${m?.name || modelId}`,
+        });
+      }
+    }
+    return list;
+  }, [snapshot?.modelCatalog]);
+
   useEffect(() => {
     setWsInput(snapshot?.settings?.workspacePath || '');
   }, [snapshot?.settings?.workspacePath]);
+
+  useEffect(() => {
+    const mp = snapshot?.settings?.modelPolicy || {};
+    setMpDraft({
+      workerDefault: mp.workerDefault || null,
+      tiers: {
+        light: mp.tiers?.light || null,
+        coding: mp.tiers?.coding || null,
+        reasoning: mp.tiers?.reasoning || null,
+        vision: mp.tiers?.vision || null,
+      },
+      fallbackChain: Array.isArray(mp.fallbackChain) ? mp.fallbackChain : [],
+      projectOverrides: mp.projectOverrides && typeof mp.projectOverrides === 'object' ? { ...mp.projectOverrides } : {},
+      guidanceText: mp.guidanceText || '',
+    });
+  }, [snapshot?.settings?.modelPolicy]);
+
+  useEffect(() => {
+    const wp = snapshot?.settings?.workerPolicy || {};
+    setWpDraft({
+      maxConcurrent: wp.maxConcurrent ?? 4,
+      maxStepsPerTurn: wp.maxStepsPerTurn ?? 120,
+      singleToolRepeatLimit: wp.singleToolRepeatLimit ?? 15,
+      cycleToolRepeatRounds: wp.cycleToolRepeatRounds ?? 6,
+      cwdConflictPolicy: wp.cwdConflictPolicy || 'block',
+      recoveryPolicy: wp.recoveryPolicy || 'secretary',
+      requireEvidenceForCode: wp.requireEvidenceForCode !== false,
+      allowSubagents: wp.allowSubagents !== false,
+      extraPrompt: wp.extraPrompt || '',
+    });
+  }, [snapshot?.settings?.workerPolicy]);
 
   const pickDir = async () => {
     try {
@@ -2253,6 +2374,23 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
       }
     } catch { /* 取消选择 */ }
   };
+
+  const saveModelPolicy = () => {
+    if (!mpDraft) return;
+    void act('settings.update', { modelPolicy: mpDraft }).catch(() => {});
+  };
+  const saveWorkerPolicy = () => {
+    if (!wpDraft) return;
+    void act('settings.update', { workerPolicy: wpDraft }).catch(() => {});
+  };
+
+  const tierDefs = [
+    ['light', '轻量扫仓 / 调研'],
+    ['coding', '常规开发 / 测试'],
+    ['reasoning', '深度方案 / 架构'],
+    ['vision', '视觉核验 / 截图'],
+  ];
+  const projects = snapshot?.projects || [];
 
   return h('div', { className: `ng-root ng-settings${compact ? ' compact' : ''}`, 'data-ng-persona': persona },
     h('div', { className: 'ng-set-card' },
@@ -2274,6 +2412,183 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
         },
           h('strong', null, '现代公司 · 总经办'),
           h('span', { className: 'ng-muted' }, '总经办 · 幕僚长 · 拍板 / 栈顶 · 齿轮设置')))),
+
+    mpDraft ? h('div', { className: 'ng-set-card' },
+      h('div', { className: 'ng-row', style: { justifyContent: 'space-between' } },
+        h('h3', { className: 'ng-set-title' }, '模型策略（只读于秘书·仅用户可改）'),
+        h('button', { type: 'button', className: 'ng-btn primary sm', disabled: busy, onClick: saveModelPolicy }, '保存模型策略')),
+
+      h('div', { className: 'ng-field' },
+        h('span', null, 'Worker 默认模型（留空则沿用宿主全局默认）'),
+        h(NeigeClient.ModelRouteSelect, {
+          value: mpDraft.workerDefault,
+          modelOptions,
+          placeholder: '沿用宿主全局默认',
+          onChange: (v) => setMpDraft((p) => ({ ...p, workerDefault: v })),
+        })),
+
+      h('div', { className: 'ng-field' },
+        h('span', null, '场景分流档位（秘书派发时按任务类型自动匹配）'),
+        h('div', { className: 'ng-policy-grid' },
+          tierDefs.map(([key, label]) => h('div', { key, className: 'ng-policy-row' },
+            h('span', { className: 'ng-policy-lbl' }, label),
+            h(NeigeClient.ModelRouteSelect, {
+              value: mpDraft.tiers?.[key] || null,
+              modelOptions,
+              placeholder: '未指定（走默认）',
+              onChange: (v) => setMpDraft((p) => ({ ...p, tiers: { ...(p.tiers || {}), [key]: v } })),
+            }))))),
+
+      h('div', { className: 'ng-field' },
+        h('span', null, `故障转移链（按顺序切换，当前 ${mpDraft.fallbackChain.length} 个）`),
+        mpDraft.fallbackChain.length > 0 ? h('div', { className: 'ng-chain-list' },
+          mpDraft.fallbackChain.map((item, idx) => h('div', { key: `${item.provider}/${item.model}/${idx}`, className: 'ng-chain-item' },
+            h('span', { className: 'ng-scard-idx' }, `#${idx + 1}`),
+            h('span', { className: 'ng-mono ng-grow' }, `${item.provider}/${item.model}${item.effort ? ` (${item.effort})` : ''}`),
+            idx > 0 ? h('button', {
+              type: 'button', className: 'ng-link',
+              onClick: () => setMpDraft((p) => {
+                const next = [...p.fallbackChain];
+                [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                return { ...p, fallbackChain: next };
+              }),
+            }, '上移') : null,
+            h('button', {
+              type: 'button', className: 'ng-link',
+              onClick: () => setMpDraft((p) => ({ ...p, fallbackChain: p.fallbackChain.filter((_, i) => i !== idx) })),
+            }, '移除')))) : null,
+        h(NeigeClient.ModelRouteSelect, {
+          value: null,
+          modelOptions,
+          placeholder: '+ 添加备选模型到转移链…',
+          onChange: (v) => {
+            if (!v) return;
+            setMpDraft((p) => {
+              const dup = p.fallbackChain.some((x) => x.provider === v.provider && x.model === v.model);
+              return dup ? p : { ...p, fallbackChain: [...p.fallbackChain, v] };
+            });
+          },
+        })),
+
+      projects.length > 0 ? h('div', { className: 'ng-field' },
+        h('span', null, '项目专属默认模型'),
+        Object.keys(mpDraft.projectOverrides || {}).length > 0 ? h('div', { className: 'ng-chain-list' },
+          Object.entries(mpDraft.projectOverrides).map(([pid, route]) => {
+            const proj = projects.find((x) => x.id === pid);
+            return h('div', { key: pid, className: 'ng-chain-item' },
+              h('span', { className: 'ng-proj-chip' }, proj ? (proj.short || proj.name) : pid),
+              h('span', { className: 'ng-mono ng-grow' }, `${route.provider}/${route.model}${route.effort ? ` (${route.effort})` : ''}`),
+              h('button', {
+                type: 'button', className: 'ng-link',
+                onClick: () => setMpDraft((p) => {
+                  const next = { ...(p.projectOverrides || {}) };
+                  delete next[pid];
+                  return { ...p, projectOverrides: next };
+                }),
+              }, '移除'));
+          })) : null,
+        h('div', { className: 'ng-row', style: { gap: 6 } },
+          h('select', { className: 'ng-select', style: { width: 140, flex: 'none' }, value: projPick, onChange: (e) => setProjPick(e.target.value) },
+            h('option', { value: '' }, '选择项目…'),
+            projects.map((p) => h('option', { key: p.id, value: p.id }, p.name))),
+          h(NeigeClient.ModelRouteSelect, {
+            value: null,
+            modelOptions,
+            placeholder: '选择绑定模型…',
+            onChange: (v) => {
+              if (!projPick || !v) return;
+              setMpDraft((p) => ({ ...p, projectOverrides: { ...(p.projectOverrides || {}), [projPick]: v } }));
+            },
+          }))) : null,
+
+      h('label', { className: 'ng-field' },
+        h('span', null, '模型选型补充规则（注入秘书上下文）'),
+        h('textarea', {
+          className: 'ng-textarea',
+          rows: 2,
+          value: mpDraft.guidanceText,
+          placeholder: '例如：前端/文档优先轻量档位；多仓架构改动必须走深度档位',
+          onChange: (e) => setMpDraft((p) => ({ ...p, guidanceText: e.target.value })),
+        }))) : null,
+
+    wpDraft ? h('div', { className: 'ng-set-card' },
+      h('div', { className: 'ng-row', style: { justifyContent: 'space-between' } },
+        h('h3', { className: 'ng-set-title' }, 'Worker 执行策略与护栏'),
+        h('button', { type: 'button', className: 'ng-btn primary sm', disabled: busy, onClick: saveWorkerPolicy }, '保存执行策略')),
+
+      h('div', { className: 'ng-grid2' },
+        h('label', { className: 'ng-field' },
+          h('span', null, '最大并发 Worker 数 (1–20)'),
+          h('input', {
+            className: 'ng-input ng-input-sm', type: 'number', min: 1, max: 20,
+            value: wpDraft.maxConcurrent,
+            onChange: (e) => setWpDraft((p) => ({ ...p, maxConcurrent: Number(e.target.value) || 4 })),
+          })),
+        h('label', { className: 'ng-field' },
+          h('span', null, '单回合步数熔断上限 (10–500)'),
+          h('input', {
+            className: 'ng-input ng-input-sm', type: 'number', min: 10, max: 500,
+            value: wpDraft.maxStepsPerTurn,
+            onChange: (e) => setWpDraft((p) => ({ ...p, maxStepsPerTurn: Number(e.target.value) || 120 })),
+          })),
+        h('label', { className: 'ng-field' },
+          h('span', null, '单工具连调熔断上限 (5–100)'),
+          h('input', {
+            className: 'ng-input ng-input-sm', type: 'number', min: 5, max: 100,
+            value: wpDraft.singleToolRepeatLimit,
+            onChange: (e) => setWpDraft((p) => ({ ...p, singleToolRepeatLimit: Number(e.target.value) || 15 })),
+          })),
+        h('label', { className: 'ng-field' },
+          h('span', null, '周期工具死循环轮次 (3–30)'),
+          h('input', {
+            className: 'ng-input ng-input-sm', type: 'number', min: 3, max: 30,
+            value: wpDraft.cycleToolRepeatRounds,
+            onChange: (e) => setWpDraft((p) => ({ ...p, cycleToolRepeatRounds: Number(e.target.value) || 6 })),
+          })),
+        h('label', { className: 'ng-field' },
+          h('span', null, '同目录并发写冲突策略'),
+          h('select', {
+            className: 'ng-select',
+            value: wpDraft.cwdConflictPolicy,
+            onChange: (e) => setWpDraft((p) => ({ ...p, cwdConflictPolicy: e.target.value })),
+          },
+            h('option', { value: 'block' }, '拦截并提示冲突'),
+            h('option', { value: 'worktree_hint' }, '提示开独立 Worktree'),
+            h('option', { value: 'serial' }, '自动放行同目录'))),
+        h('label', { className: 'ng-field' },
+          h('span', null, '限流 / 中断恢复策略'),
+          h('select', {
+            className: 'ng-select',
+            value: wpDraft.recoveryPolicy,
+            onChange: (e) => setWpDraft((p) => ({ ...p, recoveryPolicy: e.target.value })),
+          },
+            h('option', { value: 'secretary' }, '交秘书接手重排（推荐）'),
+            h('option', { value: 'auto_fallback' }, '先按转移链自动换模续跑'),
+            h('option', { value: 'pause' }, '停在异常态等人工')))),
+
+      h('div', { className: 'ng-row', style: { gap: 16, flexWrap: 'wrap' } },
+        h('label', { className: 'ng-row', style: { cursor: 'pointer', gap: 6 } },
+          h('input', {
+            type: 'checkbox', checked: wpDraft.allowSubagents !== false,
+            onChange: (e) => setWpDraft((p) => ({ ...p, allowSubagents: e.target.checked })),
+          }),
+          h('span', null, '允许 Worker 派生下级子代理')),
+        h('label', { className: 'ng-row', style: { cursor: 'pointer', gap: 6 } },
+          h('input', {
+            type: 'checkbox', checked: wpDraft.requireEvidenceForCode !== false,
+            onChange: (e) => setWpDraft((p) => ({ ...p, requireEvidenceForCode: e.target.checked })),
+          }),
+          h('span', null, '代码改动类任务要求附验证证据'))),
+
+      h('label', { className: 'ng-field' },
+        h('span', null, '全局 Worker 补充纪律（自动注入所有 Worker）'),
+        h('textarea', {
+          className: 'ng-textarea',
+          rows: 2,
+          value: wpDraft.extraPrompt,
+          placeholder: '例如：禁止主动 git push；grep 必须限定具体子目录',
+          onChange: (e) => setWpDraft((p) => ({ ...p, extraPrompt: e.target.value })),
+        }))) : null,
 
     h('div', { className: 'ng-set-card' },
       h('h3', { className: 'ng-set-title' }, '中转工作区'),
@@ -2374,7 +2689,7 @@ NeigeClient.plugin = {
         id: 'neige-panel',
         order: 25,
         label: () => NeigeClient.store.officeName(),
-      }, (props) => h(NeigeClient.SealIcon, { size: props.size || 18 })));
+      }, (props) => h(NeigeClient.SealIcon, { persona: NeigeClient.store.get()?.snapshot?.settings?.persona || 'emperor', size: props.size || 18 })));
 
       if (disposeSettings) { try { disposeSettings(); } catch { /* 忽略 */ } }
       disposeSettings = ctx.slots.inject('settings.section', () => ctx.slots.register({
@@ -2389,7 +2704,7 @@ NeigeClient.plugin = {
         disposeSettingsIcon = ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
           name: 'settings.section.icon',
           id: 'neige-settings',
-        }, (props) => h(NeigeClient.SealIcon, { size: props.size || 16 })));
+        }, (props) => h(NeigeClient.SealIcon, { persona: NeigeClient.store.get()?.snapshot?.settings?.persona || 'emperor', size: props.size || 16 })));
       } catch { /* 旧宿主无 settings.section.icon 时静默降级 */ }
       lastOffice = title;
     };

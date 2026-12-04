@@ -10,6 +10,8 @@ import {
   API_ACTIONS,
   localDateIso,
   dayDiffIso,
+  normalizeModelPolicy,
+  normalizeWorkerPolicy,
 } from './contract.js';
 import { computeCleanupPreview, applyCleanup } from './cleanup.js';
 
@@ -986,15 +988,24 @@ function actTaskDispatch(state, args) {
   // 2. 幂等防重：已有活跃 Run 或发送中命令时拒绝重复派发。
   ensure(!activeRunFor(state, t.id), '已存在活跃执行，未重复派发');
   ensure(!pendingCommandFor(state, t.id), '已存在发送中指令，未重复派发');
-  // 3. 同 cwd 并发写冲突护栏：其他 running Run 占用同一非空目录时必须换独立 worktree 或显式串行。
+  // 3. 并发上限护栏（依据 workerPolicy.maxConcurrent；仅统计非 simulated 真实活跃运行中的 Worker）。
+  const wp = normalizeWorkerPolicy(state.settings?.workerPolicy);
+  const runningRealCount = state.runs.filter(r => !r.archived && !r.simulated && r.status === 'running' && r.taskId !== t.id).length;
+  if (runningRealCount >= wp.maxConcurrent && args.ignoreConcurrencyLimit !== true) {
+    throw bizError('CONCURRENCY_LIMIT', `当前已有 ${runningRealCount} 个后台 Worker 运行中，达到并发上限（${wp.maxConcurrent}），请等待空闲或在设置中调高上限`);
+  }
+  // 4. 同 cwd 并发写冲突护栏：按 workerPolicy.cwdConflictPolicy 决定拦截 / 自动串行 / 提示开 Worktree。
   const cwd = resolveCwd(state, t);
-  if (cwd && args.forceSerial !== true) {
+  if (cwd && args.forceSerial !== true && wp.cwdConflictPolicy !== 'serial') {
     const occupied = state.runs.find(r => r.status === 'running' && r.cwd === cwd && r.taskId !== t.id);
     if (occupied) {
-      throw bizError('CWD_CONFLICT', `目录 ${cwd} 正被运行中的执行占用，请换独立 worktree 或传 forceSerial:true 串行排队`);
+      const hint = wp.cwdConflictPolicy === 'worktree_hint'
+        ? `目录 ${cwd} 正被运行中的执行占用；策略建议为当前任务创建独立 Git Worktree 后再派发，或传 forceSerial:true 串行排队`
+        : `目录 ${cwd} 正被运行中的执行占用，请换独立 worktree 或传 forceSerial:true 串行排队`;
+      throw bizError('CWD_CONFLICT', hint);
     }
   }
-  // 4. 创建 paused Run（simulated=false）与 dispatch 命令，同时清理历史旧轮异常占位。
+  // 5. 创建 paused Run（simulated=false）与 dispatch 命令，同时清理历史旧轮异常占位。
   const run = createPendingRun(state, t, latestRunFor(state, t.id)?.id || null, { requested: args.modelOverride ?? t.modelOverride ?? null });
   supersedeStaleTaskBlockers(state, t.id, run.id);
   const command = createCommand(state, t.id, run.id, 'dispatch', { instruction: '派发执行' });
@@ -1003,7 +1014,14 @@ function actTaskDispatch(state, args) {
     ok: true,
     data: { run, command },
     summary: `已派发「${t.title}」，指令发送中`,
-    sideEffect: { type: 'worker.dispatch', taskId: t.id, runId: run.id, commandId: command.id, modelOverride: args.modelOverride ?? t.modelOverride ?? null },
+    sideEffect: {
+      type: 'worker.dispatch',
+      taskId: t.id,
+      runId: run.id,
+      commandId: command.id,
+      modelOverride: args.modelOverride ?? t.modelOverride ?? null,
+      modelTier: args.modelTier || t.modelTier || null,
+    },
   };
 }
 
@@ -1596,9 +1614,9 @@ function actP0Dismiss(state, args) {
 }
 
 /**
- * 更新称谓预设等设置（只改称谓与氛围，绝不改变状态机与权限边界）。
+ * 更新称谓预设、模型策略与 Worker 策略等设置（仅用户界面可写，不向 AI 暴露修改入口）。
  * @param {object} state 账本状态对象。
- * @param {object} args 参数：persona 'emperor'|'chairman' 可选；demoMode 布尔可选。
+ * @param {object} args 参数：persona/workspacePath/autoNotify/demoMode/modelPolicy/workerPolicy 可选。
  * @returns {{ok:true,data:object,summary:string}} data 为更新后的 settings。
  */
 function actSettingsUpdate(state, args) {
@@ -1615,6 +1633,13 @@ function actSettingsUpdate(state, args) {
   if (args.autoNotify !== undefined) state.settings.autoNotify = args.autoNotify !== false;
   // 4. 覆盖演示模式开关（仅供自动化测试）。
   if (args.demoMode !== undefined) state.settings.demoMode = args.demoMode === true;
+  // 5. 更新模型策略与 Worker 执行策略（规范化校验，保证合法结构与边界）。
+  if (args.modelPolicy !== undefined) {
+    state.settings.modelPolicy = normalizeModelPolicy(args.modelPolicy);
+  }
+  if (args.workerPolicy !== undefined) {
+    state.settings.workerPolicy = normalizeWorkerPolicy(args.workerPolicy);
+  }
   recordChange(state, `更新设置：${PERSONA_PRESETS[state.settings.persona].officeName}（${PERSONA_PRESETS[state.settings.persona].label}）`);
   return { ok: true, data: state.settings, summary: '设置已保存' };
 }

@@ -847,3 +847,53 @@ test('团队通知使用非 user 来源（team-message/notice 折叠条）且 ne
   assert.match(followups[followups.length - 1].content[0].text, /用户点选推进/);
   assert.match(followups[followups.length - 1].content[0].text, /\[需求\] 示例需求二/);
 });
+
+test('模型策略场景分流(modelTier)、项目默认覆盖、禁止子代理过滤与 429 自动按转移链换模续跑', async (t) => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  await runtime.store.mutate(s => {
+    const p = applyAction(s, 'project.create', { name: '策略验证项目' }).data;
+    applyAction(s, 'settings.update', {
+      modelPolicy: {
+        workerDefault: { provider: 'demo-provider', model: 'fast-model' },
+        tiers: { reasoning: { provider: 'demo-provider', model: 'reasoning-model', effort: 'high' } },
+        fallbackChain: [{ provider: 'demo-provider', model: 'flagship-model' }],
+        projectOverrides: { [p.id]: { provider: 'demo-provider', model: 'longctx-model' } },
+      },
+      workerPolicy: {
+        maxConcurrent: 4,
+        recoveryPolicy: 'auto_fallback',
+        allowSubagents: false,
+        extraPrompt: '禁止主动推送远端',
+      },
+    });
+    return { ok: true };
+  });
+
+  // 1. 按 modelTier=reasoning 派发，并验证禁止子代理工具过滤生效。
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const dispatchTool = tools.find(item => item.name === 'neige_dispatch_task');
+  const disp = await dispatchTool.execute({ title: '按档位派发', modelTier: 'reasoning', cwd: 'D:/Dev/tier' }, { agent: { id: 'main-session' } });
+  assert.equal(disp.ok, true);
+  const run1 = runtime.store.getState().runs.find(r => r.id === disp.data.run.id);
+  assert.equal(run1.requestedModel.provider, 'demo-provider');
+  assert.equal(run1.requestedModel.model, 'reasoning-model');
+  assert.equal(run1.requestedModel.reasoningEffort, 'high');
+
+  const listeners = runtime.host.listeners.get(run1.sessionId);
+  const filterHandler = listeners.get('tools/filter')[0];
+  const filtered = filterHandler([{ name: 'read' }, { name: 'subagent' }, { name: 'delegate_with_policy' }, { name: 'workflow' }]);
+  assert.deepEqual(filtered.map(x => x.name), ['read'], 'allowSubagents=false 时必须过滤子代理工具');
+
+  // 2. 模拟 429 报错触发 auto_fallback：自动按 fallbackChain 原地换模并重发 followup 续跑。
+  const agent1 = runtime.host.agents.get(run1.sessionId).agent;
+  runtime.host.emitSession(run1.sessionId, 'turn/start', { turn: 1 });
+  runtime.host.emitSession(run1.sessionId, 'turn/end', {
+    turn: 1,
+    reason: { kind: 'error', error: { code: '429', message: 'rate limit exceeded' } },
+  });
+  await waitFor(() => agent1.inbox.length >= 2);
+  const afterRun1 = runtime.store.getState().runs.find(r => r.id === run1.id);
+  assert.equal(afterRun1.requestedModel.model, 'flagship-model', '429 后应自动切至 fallbackChain 下一个模型');
+  assert.equal(afterRun1.status, 'running', '自动换模续跑后状态恢复 running');
+});

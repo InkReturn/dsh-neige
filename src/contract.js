@@ -55,6 +55,128 @@ export const DELIVERY_STATUSES = [
   'unknown',
 ];
 
+/** 预置模型场景分流档位定义（键名稳定，供设置页与派发路由共用）。 */
+export const MODEL_TIER_DEFS = [
+  { key: 'light', label: '轻量扫仓 / 调研', hint: '只读盘点、文档检索、快速排查' },
+  { key: 'coding', label: '常规开发 / 测试', hint: '编码实现、修 Bug、单测构建' },
+  { key: 'reasoning', label: '深度方案 / 架构', hint: '复杂设计、多仓重构、疑难定位' },
+  { key: 'vision', label: '视觉核验 / 截图', hint: '页面截图验收、多模态检查' },
+];
+
+/** 默认模型策略（全空时不覆盖宿主默认路由，保持向后兼容）。 */
+export const DEFAULT_MODEL_POLICY = {
+  workerDefault: null,
+  tiers: { light: null, coding: null, reasoning: null, vision: null },
+  fallbackChain: [],
+  projectOverrides: {},
+  guidanceText: '',
+};
+
+/** 默认 Worker 执行策略（与既有硬编码保护阈值完全一致）。 */
+export const DEFAULT_WORKER_POLICY = {
+  maxConcurrent: 4,
+  maxStepsPerTurn: 120,
+  singleToolRepeatLimit: 15,
+  cycleToolRepeatRounds: 6,
+  cwdConflictPolicy: 'block',
+  recoveryPolicy: 'secretary',
+  requireEvidenceForCode: true,
+  allowSubagents: true,
+  extraPrompt: '',
+};
+
+/**
+ * 规范化单个结构化模型路由；无效输入返回 null。
+ * @param {object|string|null|undefined} raw 原始模型路由（对象或 "provider/model" 字符串）。
+ * @returns {{provider:string,model:string,effort?:string}|null} 清洗后的路由对象或 null。
+ */
+export function normalizeModelRoute(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    const slash = trimmed.indexOf('/');
+    if (slash <= 0 || slash >= trimmed.length - 1) return null;
+    const provider = trimmed.slice(0, slash).trim();
+    const model = trimmed.slice(slash + 1).trim();
+    return provider && model ? { provider, model } : null;
+  }
+  if (typeof raw !== 'object') return null;
+  const provider = String(raw.provider || '').trim();
+  const model = String(raw.model || '').trim();
+  if (!provider || !model) return null;
+  const effort = String(raw.effort || raw.reasoningEffort || '').trim();
+  return effort ? { provider, model, effort } : { provider, model };
+}
+
+/**
+ * 规范化模型策略对象，保证缺失或旧版字段自动补齐且结构可序列化。
+ * @param {object|null|undefined} raw 原始 modelPolicy 对象。
+ * @returns {object} 规范化后的模型策略对象。
+ */
+export function normalizeModelPolicy(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const tiers = {};
+  for (const def of MODEL_TIER_DEFS) {
+    tiers[def.key] = normalizeModelRoute(src.tiers?.[def.key]);
+  }
+  const seen = new Set();
+  const fallbackChain = [];
+  for (const item of Array.isArray(src.fallbackChain) ? src.fallbackChain : []) {
+    const route = normalizeModelRoute(item);
+    if (!route) continue;
+    const key = `${route.provider}/${route.model}/${route.effort || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    fallbackChain.push(route);
+  }
+  const projectOverrides = {};
+  if (src.projectOverrides && typeof src.projectOverrides === 'object') {
+    for (const [projId, val] of Object.entries(src.projectOverrides)) {
+      const id = String(projId || '').trim();
+      const route = normalizeModelRoute(val);
+      if (id && route) projectOverrides[id] = route;
+    }
+  }
+  return {
+    workerDefault: normalizeModelRoute(src.workerDefault),
+    tiers,
+    fallbackChain,
+    projectOverrides,
+    guidanceText: String(src.guidanceText || '').trim().slice(0, 1200),
+  };
+}
+
+/**
+ * 规范化 Worker 执行策略对象，约束各数值边界与枚举取值。
+ * @param {object|null|undefined} raw 原始 workerPolicy 对象。
+ * @returns {object} 规范化后的 Worker 策略对象。
+ */
+export function normalizeWorkerPolicy(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const clampInt = (val, fallback, min, max) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
+  };
+  const cwdConflictPolicy = ['block', 'serial', 'worktree_hint'].includes(src.cwdConflictPolicy)
+    ? src.cwdConflictPolicy
+    : DEFAULT_WORKER_POLICY.cwdConflictPolicy;
+  const recoveryPolicy = ['auto_fallback', 'secretary', 'pause'].includes(src.recoveryPolicy)
+    ? src.recoveryPolicy
+    : DEFAULT_WORKER_POLICY.recoveryPolicy;
+  return {
+    maxConcurrent: clampInt(src.maxConcurrent, DEFAULT_WORKER_POLICY.maxConcurrent, 1, 20),
+    maxStepsPerTurn: clampInt(src.maxStepsPerTurn, DEFAULT_WORKER_POLICY.maxStepsPerTurn, 10, 500),
+    singleToolRepeatLimit: clampInt(src.singleToolRepeatLimit, DEFAULT_WORKER_POLICY.singleToolRepeatLimit, 5, 100),
+    cycleToolRepeatRounds: clampInt(src.cycleToolRepeatRounds, DEFAULT_WORKER_POLICY.cycleToolRepeatRounds, 3, 30),
+    cwdConflictPolicy,
+    recoveryPolicy,
+    requireEvidenceForCode: src.requireEvidenceForCode !== false,
+    allowSubagents: src.allowSubagents !== false,
+    extraPrompt: String(src.extraPrompt || '').trim().slice(0, 2000),
+  };
+}
+
 /** 内置称谓与氛围预设（只改称谓与主题主色，绝不改变状态机与权限边界）。 */
 export const PERSONA_PRESETS = {
   emperor: {

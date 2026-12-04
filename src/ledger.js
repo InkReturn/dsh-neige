@@ -5,7 +5,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { localDateIso, dayDiffIso } from './contract.js';
+import { localDateIso, dayDiffIso, normalizeModelPolicy, normalizeWorkerPolicy } from './contract.js';
 import { syncStack, stackMeta, applyAction } from './reducer.js';
 import { buildSecretaryContext } from './context.js';
 
@@ -25,7 +25,14 @@ export function createEmptyState() {
     version: 1,
     nextId: 100,
     today: localDateIso(),
-    settings: { persona: 'emperor', workspacePath: '', autoNotify: true, demoMode: false },
+    settings: {
+      persona: 'emperor',
+      workspacePath: '',
+      autoNotify: true,
+      demoMode: false,
+      modelPolicy: normalizeModelPolicy(null),
+      workerPolicy: normalizeWorkerPolicy(null),
+    },
     projects: [],
     workspaces: [],
     requirements: [],
@@ -485,6 +492,8 @@ function normalizeState(raw) {
   if (raw.settings.autoNotify === undefined) raw.settings.autoNotify = true;
   else raw.settings.autoNotify = raw.settings.autoNotify !== false;
   raw.settings.demoMode = raw.settings.demoMode === true;
+  raw.settings.modelPolicy = normalizeModelPolicy(raw.settings.modelPolicy);
+  raw.settings.workerPolicy = normalizeWorkerPolicy(raw.settings.workerPolicy);
   if (!raw.idempotencyKeys || typeof raw.idempotencyKeys !== 'object') raw.idempotencyKeys = {};
   // 3. 数组字段兜底为非数组时重置，栈引用剔除未知 kind。
   ['projects', 'workspaces', 'requirements', 'tasks', 'runs', 'decisions', 'commands', 'evidence', 'verifications', 'events', 'recentChanges', 'stackOrder', 'laterOrder'].forEach(k => {

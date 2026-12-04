@@ -328,6 +328,7 @@ export function buildSecretaryTools(store, workerManager, ctx, secretaryManager 
       acceptance: { type: 'array', items: { type: 'string' }, description: '一步直派时的可判定验收标准列表' },
       handoff: { type: 'string', description: '可选：完工后需立刻唤醒首辅接力给下游/协作 Worker 的说明（如前后端联调、串联下一棒）' },
       forceSerial: { type: 'boolean', description: '同 cwd 冲突时是否明确选择串行等待' },
+      modelTier: { type: 'string', enum: ['light', 'coding', 'reasoning', 'vision'], description: '可选场景分流档位（light 轻量扫仓 / coding 常规开发 / reasoning 深度方案 / vision 视觉核验）；按用户模型策略自动映射具体模型' },
       modelOverride: modelProperty,
     }, [], async args => {
       // 1. 若未传 taskId，走一步建单并派发；只匹配已有项目，绝不自动替用户新建未规整项目。
@@ -376,11 +377,13 @@ export function buildSecretaryTools(store, workerManager, ctx, secretaryManager 
             note: args.desc || '',
             forceSerial: args.forceSerial,
             modelOverride: args.modelOverride,
+            modelTier: args.modelTier,
           })
           : await mutate('task.dispatch', {
             taskId: targetTaskId,
             forceSerial: args.forceSerial,
             modelOverride: args.modelOverride,
+            modelTier: args.modelTier,
           });
         const deliv = await runSideEffect(res);
         return { result: res, delivery: deliv };

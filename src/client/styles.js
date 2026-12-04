@@ -436,6 +436,14 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
 }
 .ng-persona-opt:hover { background: var(--ng-hover); }
 .ng-persona-opt.active { border-color: var(--dsw-alias-border-selected, var(--ng-accent)); background: var(--ng-accent-soft); }
+.ng-policy-grid { display: flex; flex-direction: column; gap: 6px; }
+.ng-policy-row { display: flex; align-items: center; gap: 8px; }
+.ng-policy-lbl { width: 120px; flex: none; font-size: 12px; color: var(--ng-muted); }
+.ng-chain-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
+.ng-chain-item {
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+  border: 1px solid var(--ng-line); border-radius: var(--ng-radius-xs); background: var(--ng-bg); font-size: 12px;
+}
 
 /* 弹窗与 Toast（遵循官方遮罩 --dsw-alias-bg-mask-3 不模糊背景，Toast 用 --dsw-alias-toast-*） */
 .ng-backdrop {

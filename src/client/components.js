@@ -13,15 +13,42 @@ NeigeClient.Portal = function Portal({ children }) {
   return children;
 };
 
-NeigeClient.SealIcon = function SealIcon({ size = 20 }) {
-  return h('img', {
-    src: '/api/neige/icon.png',
+/**
+ * 品牌矢量图标（纯 currentColor 线性 SVG，自动跟随 DSH 亮/暗主题与侧栏高亮色）：
+ * - 朝堂（emperor）：极简重檐阁楼（御书房 / 内阁）
+ * - 现代（chairman）：极简中枢指挥台（总经办）
+ */
+NeigeClient.SealIcon = function SealIcon({ persona, size = 18 }) {
+  const activePersona = persona || NeigeClient.store?.get?.()?.snapshot?.settings?.persona || 'emperor';
+  const svgProps = {
     width: size,
     height: size,
-    alt: '',
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.75,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
     'aria-hidden': true,
-    style: { width: size, height: size, display: 'block', flex: 'none', objectFit: 'contain', borderRadius: 4 },
-  });
+    style: { width: size, height: size, display: 'block', flex: 'none' },
+  };
+  if (activePersona === 'chairman') {
+    return h('svg', svgProps,
+      h('rect', { x: 3, y: 4, width: 18, height: 12, rx: 2.2 }),
+      h('path', { d: 'M7 9.5h4' }),
+      h('path', { d: 'M7 12.5h2.5' }),
+      h('circle', { cx: 15.5, cy: 10.5, r: 2 }),
+      h('path', { d: 'M9 20h6' }),
+      h('path', { d: 'M12 16v4' }));
+  }
+  return h('svg', svgProps,
+    h('path', { d: 'M4 10.5 12 4.5l8 6' }),
+    h('path', { d: 'M6 10.5h12' }),
+    h('path', { d: 'M7.5 10.5v7.5' }),
+    h('path', { d: 'M12 10.5v7.5' }),
+    h('path', { d: 'M16.5 10.5v7.5' }),
+    h('path', { d: 'M4.5 18h15' }),
+    h('path', { d: 'M3.5 20.5h17' }));
 };
 
 /** 归档清案图标（简洁线性收纳匣 SVG，替代原始 emoji）。 */

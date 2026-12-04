@@ -72,7 +72,14 @@ test('createEmptyState 返回契约规定的干净空账本', () => {
   assert.equal(s.version, 1);
   assert.equal(s.nextId, 100);
   assert.equal(s.today, localDateIso());
-  assert.deepEqual(s.settings, { persona: 'emperor', workspacePath: '', autoNotify: true, demoMode: false });
+  assert.equal(s.settings.persona, 'emperor');
+  assert.equal(s.settings.workspacePath, '');
+  assert.equal(s.settings.autoNotify, true);
+  assert.equal(s.settings.demoMode, false);
+  assert.equal(s.settings.modelPolicy.workerDefault, null);
+  assert.deepEqual(s.settings.modelPolicy.fallbackChain, []);
+  assert.equal(s.settings.workerPolicy.maxConcurrent, 4);
+  assert.equal(s.settings.workerPolicy.recoveryPolicy, 'secretary');
   for (const k of ['projects', 'workspaces', 'requirements', 'tasks', 'runs', 'decisions', 'commands', 'evidence', 'verifications', 'events', 'recentChanges', 'stackOrder', 'laterOrder']) {
     assert.deepEqual(s[k], [], `${k} 应为空数组`);
   }
@@ -254,7 +261,12 @@ test('store.load 规范化缺失字段的旧文件', async () => {
   const s = store.getState();
   assert.deepEqual(s.tasks, []);
   assert.deepEqual(s.stackOrder, []);
-  assert.deepEqual(s.settings, { persona: 'emperor', workspacePath: '', autoNotify: true, demoMode: false });
+  assert.equal(s.settings.persona, 'emperor');
+  assert.equal(s.settings.workspacePath, '');
+  assert.equal(s.settings.autoNotify, true);
+  assert.equal(s.settings.demoMode, false);
+  assert.equal(s.settings.modelPolicy.workerDefault, null);
+  assert.equal(s.settings.workerPolicy.maxConcurrent, 4);
   assert.equal(s.nextId, 100);
   assert.deepEqual(s.idempotencyKeys, {});
   await store.dispose();
@@ -727,7 +739,7 @@ test('task.delete 仅 todo/cancelled 可删；running 拒绝', () => {
   assert.equal(state.tasks.length, 0);
 });
 
-test('time.updateDates 手改截止与回访；settings.update 校验 persona', () => {
+test('time.updateDates 手改截止与回访；settings.update 校验 persona 与策略落账', () => {
   const { state, task } = miniScenario();
   applyAction(state, 'time.updateDates', { kind: 'task', id: task.id, dueDate: '2026-12-10', followUpAt: '2026-12-09T09:00:00+08:00' });
   assert.equal(task.dueDate, '2026-12-10');
@@ -738,6 +750,37 @@ test('time.updateDates 手改截止与回访；settings.update 校验 persona', 
   applyAction(state, 'settings.update', { persona: 'chairman' });
   assert.equal(state.settings.persona, 'chairman');
   assert.throws(() => applyAction(state, 'settings.update', { persona: 'king' }), /emperor/);
+
+  const s5 = applyAction(state, 'settings.update', {
+    modelPolicy: {
+      workerDefault: { provider: 'demo-provider', model: 'fast-model' },
+      tiers: { reasoning: { provider: 'demo-provider', model: 'reasoning-model', effort: 'high' } },
+      fallbackChain: [{ provider: 'demo-provider', model: 'flagship-model' }, { provider: 'demo-provider', model: 'flagship-model' }],
+      guidanceText: '优先轻量模型',
+    },
+    workerPolicy: {
+      maxConcurrent: 1,
+      maxStepsPerTurn: 80,
+      cwdConflictPolicy: 'worktree_hint',
+      recoveryPolicy: 'auto_fallback',
+      allowSubagents: false,
+      extraPrompt: '禁止主动 git push',
+    },
+  });
+  assert.equal(s5.data.modelPolicy.fallbackChain.length, 1, '转移链应自动去重');
+  assert.equal(s5.data.modelPolicy.tiers.reasoning.effort, 'high');
+  assert.equal(s5.data.workerPolicy.maxConcurrent, 1);
+  assert.equal(s5.data.workerPolicy.allowSubagents, false);
+
+  const ctxWithPolicy = buildSecretaryContext(state);
+  assert.match(ctxWithPolicy, /4\. 当前模型与 Worker 策略/);
+  assert.match(ctxWithPolicy, /reasoning=demo-provider\/reasoning-model\(high\)/);
+
+  // 验证 maxConcurrent 并发上限拦截与 worktree_hint 冲突提示。
+  const r1 = applyAction(state, 'task.dispatch', { taskId: task.id });
+  updateCommandDelivery(state, r1.sideEffect.commandId, 'delivered', { sessionId: 's-1' });
+  const t2 = applyAction(state, 'task.create', { title: '第二任务', cwd: 'D:/Dev/other' }).data;
+  assert.throws(() => applyAction(state, 'task.dispatch', { taskId: t2.id }), /并发上限/);
 });
 
 test('p0.trigger 登记事故入栈顶并点亮横幅；p0.dismiss 只清横幅不丢事项', () => {

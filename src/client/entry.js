@@ -43,7 +43,7 @@ NeigeClient.plugin = {
         id: 'neige-panel',
         order: 25,
         label: () => NeigeClient.store.officeName(),
-      }, (props) => h(NeigeClient.SealIcon, { size: props.size || 18 })));
+      }, (props) => h(NeigeClient.SealIcon, { persona: NeigeClient.store.get()?.snapshot?.settings?.persona || 'emperor', size: props.size || 18 })));
 
       if (disposeSettings) { try { disposeSettings(); } catch { /* 忽略 */ } }
       disposeSettings = ctx.slots.inject('settings.section', () => ctx.slots.register({
@@ -58,7 +58,7 @@ NeigeClient.plugin = {
         disposeSettingsIcon = ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
           name: 'settings.section.icon',
           id: 'neige-settings',
-        }, (props) => h(NeigeClient.SealIcon, { size: props.size || 16 })));
+        }, (props) => h(NeigeClient.SealIcon, { persona: NeigeClient.store.get()?.snapshot?.settings?.persona || 'emperor', size: props.size || 16 })));
       } catch { /* 旧宿主无 settings.section.icon 时静默降级 */ }
       lastOffice = title;
     };
