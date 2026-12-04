@@ -29,6 +29,7 @@ export function createEmptyState() {
       persona: 'emperor',
       workspacePath: '',
       autoNotify: true,
+      pixelWorld: true,
       demoMode: false,
       modelPolicy: normalizeModelPolicy(null),
       workerPolicy: normalizeWorkerPolicy(null),
@@ -491,6 +492,8 @@ function normalizeState(raw) {
   if (typeof raw.settings.workspacePath !== 'string') raw.settings.workspacePath = '';
   if (raw.settings.autoNotify === undefined) raw.settings.autoNotify = true;
   else raw.settings.autoNotify = raw.settings.autoNotify !== false;
+  if (raw.settings.pixelWorld === undefined) raw.settings.pixelWorld = true;
+  else raw.settings.pixelWorld = raw.settings.pixelWorld !== false;
   raw.settings.demoMode = raw.settings.demoMode === true;
   raw.settings.modelPolicy = normalizeModelPolicy(raw.settings.modelPolicy);
   raw.settings.workerPolicy = normalizeWorkerPolicy(raw.settings.workerPolicy);

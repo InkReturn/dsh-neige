@@ -667,6 +667,8 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
   } = NeigeClient.useNeige();
   const [view, setView] = useState('chat');
   const [sessionRef, setSessionRef] = useState(null);
+  const [selectedActorKey, setSelectedActorKey] = useState(null);
+  const [workerSessionRef, setWorkerSessionRef] = useState(null);
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try { return typeof localStorage !== 'undefined' && localStorage.getItem('neige:railCollapsed:v1') === '1'; } catch { return false; }
   });
@@ -727,6 +729,49 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
     };
   }, [secretarySessionId, sessions]);
 
+  // 2.1 方案 A：根据点击选中的像素小人，按需 retain 其真实 Worker 原生会话引用，切回主秘书时自动释放。
+  const pixelActors = useMemo(() => NeigeClient.derivePixelActors(snapshot).actors, [snapshot]);
+  const selectedActor = useMemo(
+    () => (selectedActorKey ? pixelActors.find((a) => a.key === selectedActorKey) || null : null),
+    [selectedActorKey, pixelActors],
+  );
+  const workerSid = selectedActor && !selectedActor.simulated ? selectedActor.sessionId : null;
+
+  useEffect(() => {
+    if (selectedActorKey && !selectedActor) setSelectedActorKey(null);
+  }, [selectedActorKey, selectedActor]);
+
+  useEffect(() => {
+    if (!workerSid || !sessions || typeof sessions.retain !== 'function') {
+      setWorkerSessionRef(null);
+      return;
+    }
+    const ac = new AbortController();
+    let ref = null;
+    try {
+      ref = sessions.retain(workerSid, { source: 'neigeWorkerInspect', signal: ac.signal });
+      setWorkerSessionRef(ref);
+    } catch {
+      setWorkerSessionRef(null);
+    }
+    return () => {
+      ac.abort();
+      try { ref?.release?.(); } catch { /* 忽略释放异常 */ }
+    };
+  }, [workerSid, sessions]);
+
+  // 2.2 Esc 快捷键从 Worker 原地会话一键返回主秘书会话（不干扰弹窗）。
+  useEffect(() => {
+    if (!selectedActorKey) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !NeigeClient.store.getState()?.modalState) {
+        setSelectedActorKey(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedActorKey]);
+
   const m = snapshot?.metrics || {};
   const fleetBadge = m.errorCount > 0 ? `异常 ${m.errorCount}` : (m.runningCount > 0 ? String(m.runningCount) : null);
   const timeBadge = (m.overdueCount || 0) + (m.followUpCount || 0);
@@ -764,7 +809,20 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
 
     h('div', { className: `ng-body-grid${railCollapsed ? ' rail-collapsed' : ''}` },
       h('section', { className: 'ng-stage' },
-        h('div', { className: 'ng-chat-host', 'data-hidden': view !== 'chat' ? 'true' : 'false' },
+        view === 'chat' && snapshot?.settings?.pixelWorld !== false
+          ? h(NeigeClient.PixelWorldDock, {
+            snapshot,
+            persona,
+            selectedKey: selectedActorKey,
+            onSelectMain: () => setSelectedActorKey(null),
+            onSelectActor: (actor) => setSelectedActorKey(actor.key),
+            onOpenSettings: () => openSettings(),
+            onOpenCleanup: () => openCleanup({ scope: 'all' }),
+          })
+          : null,
+
+        // 主秘书原生会话槽始终保活（草稿、滚动与流式输出不丢）；点中 Worker 时仅用 data-hidden 隐藏。
+        h('div', { className: 'ng-chat-host', 'data-hidden': (view !== 'chat' || Boolean(selectedActor)) ? 'true' : 'false' },
           sessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
             ? h(SessionProvider, { session: sessionRef }, renderSlot('neige.conversation', {}))
             : h('div', { className: 'ng-empty-box', style: { margin: 'auto' } },
@@ -773,6 +831,26 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
                   h('span', { className: 'ng-err-text' }, `会话初始化失败：${secretaryError}`),
                   h('button', { className: 'ng-btn primary sm', onClick: () => void ensureSecretary(false).catch(() => {}) }, '重试'))
                 : h('span', { className: 'ng-muted' }, L.connecting))),
+
+        // 方案 A：点中小人后原地展开 36px 内阁条 + 该 Worker 的完整 DSH 原生会话（无真实 sessionId 时平滑降级展示摘要）。
+        view === 'chat' && selectedActor ? h('div', { className: 'ng-worker-host' },
+          h(NeigeClient.WorkerInlineStrip, {
+            snapshot,
+            actor: selectedActor,
+            persona,
+            ctx,
+            onBackToSecretary: () => setSelectedActorKey(null),
+          }),
+          workerSessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
+            ? h('div', { className: 'ng-chat-host', key: workerSid },
+              h(SessionProvider, { session: workerSessionRef }, renderSlot('neige.worker.conversation', {})))
+            : h('div', { className: 'ng-view-scroll' },
+              h('div', { className: 'ng-card', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+                h('div', { className: 'ng-muted' }, selectedActor.simulated
+                  ? '演示模拟任务（无真实后端会话）；在真实派发任务上点击小人即可直接嵌入完整 DSH 原生会话与输入框。'
+                  : '该任务尚未建立原生会话或正在初始化连接…'),
+                selectedActor.run?.prompt ? h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '派单指令'), h('div', { className: 'ng-dc' }, selectedActor.run.prompt)) : null,
+                selectedActor.run?.reply ? h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '最新进展'), h('div', { className: 'ng-dc' }, selectedActor.run.reply)) : null))) : null,
 
         view === 'fleet' ? h('div', { className: 'ng-view-scroll' }, h(NeigeClient.FleetView, { ctx, onSwitchToChat: () => setView('chat') })) : null,
         view === 'projects' ? h('div', { className: 'ng-view-scroll' }, h(NeigeClient.ProjectsView, { ctx, onSwitchToChat: () => setView('chat') })) : null,
@@ -1162,7 +1240,15 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
           onClick: () => void act('settings.update', { persona: 'chairman' }).catch(() => {}),
         },
           h('strong', null, '现代公司 · 总经办'),
-          h('span', { className: 'ng-muted' }, '总经办 · 秘书 · 拍板 / 栈顶 · 齿轮设置')))),
+          h('span', { className: 'ng-muted' }, '总经办 · 秘书 · 拍板 / 栈顶 · 齿轮设置'))),
+      h('label', { className: 'ng-row', style: { cursor: 'pointer', gap: 7, marginTop: 4 } },
+        h('input', {
+          type: 'checkbox',
+          checked: snapshot?.settings?.pixelWorld !== false,
+          disabled: busy,
+          onChange: (e) => void act('settings.update', { pixelWorld: e.target.checked }).catch(() => {}),
+        }),
+        h('span', null, '开启对话页顶部「像素皇宫 / 像素公司」实时伴随舞台（点小人原地切换原生会话，可随时收起）'))),
 
     mpDraft ? h('div', { className: 'ng-set-card' },
       editingStrat ? h(React.Fragment, null,

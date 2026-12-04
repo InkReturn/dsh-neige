@@ -77,18 +77,23 @@ NeigeClient.plugin = {
       };
     }, '@local/dsh-neige:dynamic-labels');
 
-    // 3. 主工作台面板（声明 session 作用域子槽 neige.conversation，以嵌入官方 conversation.content）。
+    // 3. 主工作台面板（声明两个独立的 session 作用域子槽：主秘书会话 + 选中 Worker 原地原生会话）。
     ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main',
       key: 'neige-panel',
       children: {
         'neige.conversation': { kind: 'single', scope: 'session' },
+        'neige.worker.conversation': { kind: 'single', scope: 'session' },
       },
     }, (props) => h(NeigeClient.NeigeMainPage, { ...props, ctx }))), '@local/dsh-neige:main');
 
     ctx.effect(() => ctx.slots.inject('neige.conversation', () => ctx.slots.register({
       name: 'neige.conversation',
     }, NeigeClient.SecretaryConversation)), '@local/dsh-neige:conversation');
+
+    ctx.effect(() => ctx.slots.inject('neige.worker.conversation', () => ctx.slots.register({
+      name: 'neige.worker.conversation',
+    }, NeigeClient.SecretaryConversation)), '@local/dsh-neige:worker-conversation');
 
     // 4. 全局 overlay 挂载编辑、归档、直达设置弹窗与 Toast。
     //    输入框上方不再挂自造「朱批」办理卡，全部提问与拍板交回 DSH 原生对话与 ask_user_question。

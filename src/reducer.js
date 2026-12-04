@@ -1661,8 +1661,9 @@ function actSettingsUpdate(state, args) {
   if (args.workspacePath !== undefined) {
     state.settings.workspacePath = String(args.workspacePath || '').trim();
   }
-  // 3. 更新空闲自动反向通知开关（默认 true）。
+  // 3. 更新空闲自动反向通知开关与像素世界伴随舞台开关（均默认 true）。
   if (args.autoNotify !== undefined) state.settings.autoNotify = args.autoNotify !== false;
+  if (args.pixelWorld !== undefined) state.settings.pixelWorld = args.pixelWorld !== false;
   // 4. 覆盖演示模式开关（仅供自动化测试）。
   if (args.demoMode !== undefined) state.settings.demoMode = args.demoMode === true;
   // 5. 更新模型策略与 Worker 执行策略（规范化校验，并同步回写各项目 strategyId 保证单一真源）。

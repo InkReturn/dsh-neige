@@ -75,6 +75,7 @@ test('createEmptyState 返回契约规定的干净空账本', () => {
   assert.equal(s.settings.persona, 'emperor');
   assert.equal(s.settings.workspacePath, '');
   assert.equal(s.settings.autoNotify, true);
+  assert.equal(s.settings.pixelWorld, true);
   assert.equal(s.settings.demoMode, false);
   assert.equal(s.settings.modelPolicy.workerDefault, null);
   assert.deepEqual(s.settings.modelPolicy.fallbackChain, []);
@@ -264,6 +265,7 @@ test('store.load 规范化缺失字段的旧文件', async () => {
   assert.equal(s.settings.persona, 'emperor');
   assert.equal(s.settings.workspacePath, '');
   assert.equal(s.settings.autoNotify, true);
+  assert.equal(s.settings.pixelWorld, true);
   assert.equal(s.settings.demoMode, false);
   assert.equal(s.settings.modelPolicy.workerDefault, null);
   assert.equal(s.settings.workerPolicy.maxConcurrent, 4);
