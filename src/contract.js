@@ -331,7 +331,7 @@ export const PERSONA_PRESETS = {
     label: '现代',
     orgName: '总经办',
     officeName: '总经办',
-    secretaryName: '幕僚长',
+    secretaryName: '秘书',
     sealText: '总',
     decideVerb: '采用',
   },

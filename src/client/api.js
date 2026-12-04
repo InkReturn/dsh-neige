@@ -52,7 +52,7 @@ NeigeClient.COPY = {
   },
   chairman: {
     office: '总经办',
-    secretary: '幕僚长',
+    secretary: '秘书',
     tabChat: '对话',
     tabFleet: '编队',
     tabProjects: '项目',

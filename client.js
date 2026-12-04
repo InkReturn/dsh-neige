@@ -610,7 +610,7 @@ NeigeClient.COPY = {
   },
   chairman: {
     office: '总经办',
-    secretary: '幕僚长',
+    secretary: '秘书',
     tabChat: '对话',
     tabFleet: '编队',
     tabProjects: '项目',
@@ -2742,7 +2742,7 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
           onClick: () => void act('settings.update', { persona: 'chairman' }).catch(() => {}),
         },
           h('strong', null, '现代公司 · 总经办'),
-          h('span', { className: 'ng-muted' }, '总经办 · 幕僚长 · 拍板 / 栈顶 · 齿轮设置')))),
+          h('span', { className: 'ng-muted' }, '总经办 · 秘书 · 拍板 / 栈顶 · 齿轮设置')))),
 
     mpDraft ? h('div', { className: 'ng-set-card' },
       editingStrat ? h(React.Fragment, null,
