@@ -55,7 +55,7 @@ export const DELIVERY_STATUSES = [
   'unknown',
 ];
 
-/** 预置模型场景分流档位定义（键名稳定，供设置页与派发路由共用）。 */
+/** 预置模型场景分流档位定义（向下兼容旧版 modelTier 键名，同时用作新建策略时的快捷参考）。 */
 export const MODEL_TIER_DEFS = [
   { key: 'light', label: '轻量扫仓 / 调研', hint: '只读盘点、文档检索、快速排查' },
   { key: 'coding', label: '常规开发 / 测试', hint: '编码实现、修 Bug、单测构建' },
@@ -63,8 +63,11 @@ export const MODEL_TIER_DEFS = [
   { key: 'vision', label: '视觉核验 / 截图', hint: '页面截图验收、多模态检查' },
 ];
 
-/** 默认模型策略（全空时不覆盖宿主默认路由，保持向后兼容）。 */
+/** 默认模型策略库（以命名策略 Strategy 为基本单位；保留旧字段向下兼容）。 */
 export const DEFAULT_MODEL_POLICY = {
+  defaultStrategyId: null,
+  strategies: [],
+  projectBindings: {},
   workerDefault: null,
   tiers: { light: null, coding: null, reasoning: null, vision: null },
   fallbackChain: [],
@@ -109,26 +112,98 @@ export function normalizeModelRoute(raw) {
 }
 
 /**
- * 规范化模型策略对象，保证缺失或旧版字段自动补齐且结构可序列化。
+ * 规范化并去重模型路由链（保留顺序，同 provider/model 去重）。
+ * @param {unknown} rawList 原始路由数组。
+ * @returns {Array<{provider:string,model:string,effort?:string}>} 去重后的有序路由数组。
+ */
+export function normalizeRouteChain(rawList) {
+  const seen = new Set();
+  const out = [];
+  for (const item of Array.isArray(rawList) ? rawList : []) {
+    const route = normalizeModelRoute(item);
+    if (!route) continue;
+    const key = `${route.provider}/${route.model}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(route);
+  }
+  return out;
+}
+
+/**
+ * 规范化单条自定义场景路由规则。
+ * @param {object} raw 原始规则对象。
+ * @param {number} idx 序号，用于兜底生成规则 ID。
+ * @returns {{id:string,name:string,keywords:string[],models:Array<object>}|null} 规范化规则；无名且无模型返回 null。
+ */
+export function normalizePolicyRule(raw, idx = 0) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || `rule-${idx + 1}`).trim() || `rule-${idx + 1}`;
+  const name = String(raw.name || '').trim().slice(0, 60);
+  const rawKeywords = Array.isArray(raw.keywords)
+    ? raw.keywords
+    : typeof raw.keywords === 'string'
+      ? raw.keywords.split(/[,，、;\s]+/)
+      : [];
+  const keywords = [...new Set(rawKeywords.map(k => String(k || '').trim()).filter(Boolean))].slice(0, 20);
+  const models = normalizeRouteChain(raw.models);
+  if (!name && models.length === 0) return null;
+  return { id, name: name || `规则 ${idx + 1}`, keywords, models };
+}
+
+/**
+ * 规范化单个命名模型策略（基本单位）。
+ * @param {object} raw 原始策略对象。
+ * @param {number} idx 序号，用于兜底生成 ID。
+ * @returns {object|null} 规范化策略对象；非法输入返回 null。
+ */
+export function normalizeStrategy(raw, idx = 0) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || `strat-${idx + 1}`).trim() || `strat-${idx + 1}`;
+  const name = String(raw.name || '').trim().slice(0, 60) || `未命名策略 ${idx + 1}`;
+  const mode = raw.mode === 'fixed' ? 'fixed' : 'rules';
+  const defaultModels = normalizeRouteChain(raw.defaultModels);
+  const seenRuleIds = new Set();
+  const rules = [];
+  for (const [rIdx, r] of (Array.isArray(raw.rules) ? raw.rules : []).entries()) {
+    const nr = normalizePolicyRule(r, rIdx);
+    if (!nr) continue;
+    let rid = nr.id;
+    while (seenRuleIds.has(rid)) rid = `${rid}-${rules.length + 1}`;
+    seenRuleIds.add(rid);
+    rules.push({ ...nr, id: rid });
+  }
+  const wo = raw.workerOverrides && typeof raw.workerOverrides === 'object' ? raw.workerOverrides : {};
+  const workerOverrides = {
+    allowSubagents: typeof wo.allowSubagents === 'boolean' ? wo.allowSubagents : null,
+    recoveryPolicy: ['auto_fallback', 'secretary', 'pause'].includes(wo.recoveryPolicy) ? wo.recoveryPolicy : null,
+    extraPrompt: String(wo.extraPrompt || '').trim().slice(0, 1200),
+  };
+  return {
+    id,
+    name,
+    description: String(raw.description || '').trim().slice(0, 200),
+    mode,
+    defaultModels,
+    rules,
+    guidanceText: String(raw.guidanceText || '').trim().slice(0, 1200),
+    workerOverrides,
+  };
+}
+
+/**
+ * 规范化模型策略库对象，保证缺失或旧版扁平字段自动兼容且结构可序列化。
  * @param {object|null|undefined} raw 原始 modelPolicy 对象。
- * @returns {object} 规范化后的模型策略对象。
+ * @returns {object} 规范化后的模型策略库对象。
  */
 export function normalizeModelPolicy(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  // 1. 保留旧版扁平字段规范化，保障平滑升级与历史测试兼容。
   const tiers = {};
   for (const def of MODEL_TIER_DEFS) {
     tiers[def.key] = normalizeModelRoute(src.tiers?.[def.key]);
   }
-  const seen = new Set();
-  const fallbackChain = [];
-  for (const item of Array.isArray(src.fallbackChain) ? src.fallbackChain : []) {
-    const route = normalizeModelRoute(item);
-    if (!route) continue;
-    const key = `${route.provider}/${route.model}/${route.effort || ''}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    fallbackChain.push(route);
-  }
+  const fallbackChain = normalizeRouteChain(src.fallbackChain);
   const projectOverrides = {};
   if (src.projectOverrides && typeof src.projectOverrides === 'object') {
     for (const [projId, val] of Object.entries(src.projectOverrides)) {
@@ -137,12 +212,75 @@ export function normalizeModelPolicy(raw) {
       if (id && route) projectOverrides[id] = route;
     }
   }
+  // 2. 规范化策略库基本单位（strategies）、全局默认策略 ID 与项目绑定映射。
+  const seenStratIds = new Set();
+  const strategies = [];
+  for (const [idx, item] of (Array.isArray(src.strategies) ? src.strategies : []).entries()) {
+    const ns = normalizeStrategy(item, idx);
+    if (!ns) continue;
+    let sid = ns.id;
+    while (seenStratIds.has(sid)) sid = `${sid}-${strategies.length + 1}`;
+    seenStratIds.add(sid);
+    strategies.push({ ...ns, id: sid });
+  }
+  const stratIdSet = new Set(strategies.map(s => s.id));
+  const rawDefaultId = typeof src.defaultStrategyId === 'string' ? src.defaultStrategyId.trim() : '';
+  const defaultStrategyId = rawDefaultId && stratIdSet.has(rawDefaultId) ? rawDefaultId : null;
+  const projectBindings = {};
+  if (src.projectBindings && typeof src.projectBindings === 'object') {
+    for (const [projId, sid] of Object.entries(src.projectBindings)) {
+      const pid = String(projId || '').trim();
+      const cleanSid = String(sid || '').trim();
+      if (pid && cleanSid && stratIdSet.has(cleanSid)) projectBindings[pid] = cleanSid;
+    }
+  }
   return {
+    defaultStrategyId,
+    strategies,
+    projectBindings,
     workerDefault: normalizeModelRoute(src.workerDefault),
     tiers,
     fallbackChain,
     projectOverrides,
     guidanceText: String(src.guidanceText || '').trim().slice(0, 1200),
+  };
+}
+
+/**
+ * 解析某个项目（或直属任务）当前生效的命名策略及其绑定来源。
+ * @param {object} modelPolicy 规范化后的模型策略库。
+ * @param {object|null|undefined} project 项目实体（可含 id / strategyId）。
+ * @returns {{strategy:object|null,source:'project'|'global'|'none'}} 生效策略与来源。
+ */
+export function resolveEffectiveStrategy(modelPolicy, project = null) {
+  const mp = normalizeModelPolicy(modelPolicy);
+  const byId = new Map(mp.strategies.map(s => [s.id, s]));
+  const boundId = project?.strategyId || (project?.id ? mp.projectBindings[project.id] : null) || null;
+  if (boundId && byId.has(boundId)) {
+    return { strategy: byId.get(boundId), source: 'project' };
+  }
+  if (mp.defaultStrategyId && byId.has(mp.defaultStrategyId)) {
+    return { strategy: byId.get(mp.defaultStrategyId), source: 'global' };
+  }
+  return { strategy: null, source: 'none' };
+}
+
+/**
+ * 合并全局 Worker 策略与生效命名策略的可选覆盖项。
+ * @param {object} workerPolicy 全局 workerPolicy。
+ * @param {object|null|undefined} strategy 生效命名策略。
+ * @returns {object} 最终生效的 Worker 策略对象。
+ */
+export function mergeEffectiveWorkerPolicy(workerPolicy, strategy = null) {
+  const base = normalizeWorkerPolicy(workerPolicy);
+  const wo = strategy?.workerOverrides;
+  if (!wo) return base;
+  const extraParts = [base.extraPrompt, wo.extraPrompt].filter(Boolean);
+  return {
+    ...base,
+    allowSubagents: typeof wo.allowSubagents === 'boolean' ? wo.allowSubagents : base.allowSubagents,
+    recoveryPolicy: wo.recoveryPolicy || base.recoveryPolicy,
+    extraPrompt: extraParts.join('\n').trim(),
   };
 }
 

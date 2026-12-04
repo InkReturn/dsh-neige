@@ -439,10 +439,56 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
 .ng-policy-grid { display: flex; flex-direction: column; gap: 6px; }
 .ng-policy-row { display: flex; align-items: center; gap: 8px; }
 .ng-policy-lbl { width: 120px; flex: none; font-size: 12px; color: var(--ng-muted); }
-.ng-chain-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
+.ng-chain-list { display: flex; flex-direction: column; gap: 5px; margin-bottom: 6px; }
 .ng-chain-item {
-  display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px; flex-wrap: wrap;
   border: 1px solid var(--ng-line); border-radius: var(--ng-radius-xs); background: var(--ng-bg); font-size: 12px;
+}
+/* 策略库卡片与自定义规则编辑器 */
+.ng-strat-list { display: flex; flex-direction: column; gap: 8px; }
+.ng-strat-card {
+  border: 1px solid var(--ng-line); border-radius: var(--ng-radius-sm);
+  background: var(--ng-bg); padding: 11px 13px; display: flex; flex-direction: column; gap: 7px;
+  transition: border-color var(--ds-transition-duration-fast, .1s);
+}
+.ng-strat-card.default { border-color: var(--ng-accent-border); background: color-mix(in srgb, var(--ng-accent-soft) 35%, var(--ng-bg)); }
+.ng-strat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ng-strat-chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ng-rule-card {
+  border: 1px solid var(--ng-line); border-radius: var(--ng-radius-sm);
+  background: var(--ng-bg); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.ng-rule-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* 可搜索 + Provider 分组模型选择器 */
+.ng-mpick { position: relative; width: 100%; }
+.ng-mpick-trigger {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 10px; border: 1px dashed var(--ng-line-2); border-radius: var(--ng-radius-xs);
+  background: var(--ng-bg); font-size: 12px; color: var(--ng-muted); text-align: left;
+}
+.ng-mpick-trigger:hover { border-color: var(--ng-accent); color: var(--ng-text); background: var(--ng-hover); }
+.ng-mpick-panel {
+  margin-top: 6px; border: 1px solid var(--ng-line-2); border-radius: var(--ng-radius-sm);
+  background: var(--ng-surface); box-shadow: var(--dsw-shadow-lv2);
+  padding: 8px; display: flex; flex-direction: column; gap: 6px;
+}
+.ng-mpick-groups { max-height: 230px; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.ng-mpick-group-hd {
+  font-size: 11px; font-weight: 600; color: var(--ng-tertiary);
+  padding: 3px 6px; display: flex; justify-content: space-between; align-items: center;
+  border-bottom: var(--dsh-hairline-width, 1px) solid var(--ng-line);
+}
+.ng-mpick-opt {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 8px; border: 0; border-radius: var(--ng-radius-xs); background: transparent;
+  font-size: 12px; text-align: left; color: var(--ng-text);
+}
+.ng-mpick-opt:hover { background: var(--ng-hover); }
+.ng-mpick-opt.picked { background: var(--ng-accent-soft); color: var(--ng-accent); font-weight: 500; }
+.ng-proj-strat-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 8px; padding-top: 8px; border-top: var(--dsh-hairline-width, 1px) solid var(--ng-line);
+  font-size: 12px;
 }
 
 /* 弹窗与 Toast（遵循官方遮罩 --dsw-alias-bg-mask-3 不模糊背景，Toast 用 --dsw-alias-toast-*） */

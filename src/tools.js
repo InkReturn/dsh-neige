@@ -328,7 +328,8 @@ export function buildSecretaryTools(store, workerManager, ctx, secretaryManager 
       acceptance: { type: 'array', items: { type: 'string' }, description: '一步直派时的可判定验收标准列表' },
       handoff: { type: 'string', description: '可选：完工后需立刻唤醒首辅接力给下游/协作 Worker 的说明（如前后端联调、串联下一棒）' },
       forceSerial: { type: 'boolean', description: '同 cwd 冲突时是否明确选择串行等待' },
-      modelTier: { type: 'string', enum: ['light', 'coding', 'reasoning', 'vision'], description: '可选场景分流档位（light 轻量扫仓 / coding 常规开发 / reasoning 深度方案 / vision 视觉核验）；按用户模型策略自动映射具体模型' },
+      modelRule: { type: 'string', description: '可选：生效策略中的自定义场景规则名或规则 ID（例如“前端实现”“架构重构”），将自动按该规则的优先模型链派发' },
+      modelTier: { type: 'string', enum: ['light', 'coding', 'reasoning', 'vision'], description: '可选兼容档位键（light/coding/reasoning/vision）；若策略内有自定义规则优先用 modelRule' },
       modelOverride: modelProperty,
     }, [], async args => {
       // 1. 若未传 taskId，走一步建单并派发；只匹配已有项目，绝不自动替用户新建未规整项目。
@@ -378,12 +379,14 @@ export function buildSecretaryTools(store, workerManager, ctx, secretaryManager 
             forceSerial: args.forceSerial,
             modelOverride: args.modelOverride,
             modelTier: args.modelTier,
+            modelRule: args.modelRule,
           })
           : await mutate('task.dispatch', {
             taskId: targetTaskId,
             forceSerial: args.forceSerial,
             modelOverride: args.modelOverride,
             modelTier: args.modelTier,
+            modelRule: args.modelRule,
           });
         const deliv = await runSideEffect(res);
         return { result: res, delivery: deliv };

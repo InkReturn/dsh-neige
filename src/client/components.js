@@ -430,7 +430,15 @@ NeigeClient.EditorModal = function EditorModal() {
     if (!spec || !snapshot) return;
     if (spec.kind === 'project') {
       const p = spec.id ? H.projectOf(snapshot, spec.id) : null;
-      setForm({ name: p?.name || '', short: p?.short || '', tagsText: (p?.tags || []).join(', '), policy: p?.policy || '', status: p?.status || 'active' });
+      const boundStratId = p ? (p.strategyId || snapshot?.settings?.modelPolicy?.projectBindings?.[p.id] || '') : '';
+      setForm({
+        name: p?.name || '',
+        short: p?.short || '',
+        tagsText: (p?.tags || []).join(', '),
+        policy: p?.policy || '',
+        status: p?.status || 'active',
+        strategyId: boundStratId,
+      });
       setPickedWs(p?.workspaceIds || []);
     } else if (spec.kind === 'requirement') {
       const r = spec.id ? H.reqOf(snapshot, spec.id) : null;
@@ -474,7 +482,15 @@ NeigeClient.EditorModal = function EditorModal() {
           }
         }
         const tags = String(form.tagsText || '').split(/[,，、;\s]+/).map((s) => s.trim()).filter(Boolean);
-        const args = { name: form.name, short: form.short, tags, policy: form.policy, status: form.status, workspaceIds: pickedWs };
+        const args = {
+          name: form.name,
+          short: form.short,
+          tags,
+          policy: form.policy,
+          status: form.status,
+          workspaceIds: pickedWs,
+          strategyId: form.strategyId || null,
+        };
         if (spec.id) await act('project.update', { projectId: spec.id, ...args }, { skipVersion: true });
         else await act('project.create', args, { skipVersion: true });
       } else if (spec.kind === 'requirement') {
@@ -523,10 +539,22 @@ NeigeClient.EditorModal = function EditorModal() {
               h('label', { className: 'ng-field' }, h('span', null, '简称'), h('input', { className: 'ng-input', value: form.short || '', placeholder: '2～4 字', onChange: (e) => setForm((p) => ({ ...p, short: e.target.value })) }))),
             h('label', { className: 'ng-field' }, h('span', null, '标签（逗号或空格分隔）'), h('input', { className: 'ng-input', value: form.tagsText || '', placeholder: '例如：电商, 前端, 客户端', onChange: (e) => setForm((p) => ({ ...p, tagsText: e.target.value })) })),
             h('label', { className: 'ng-field' }, h('span', null, '项目规则与模型偏好'), h('textarea', { className: 'ng-textarea', value: form.policy || '', onChange: (e) => setForm((p) => ({ ...p, policy: e.target.value })) })),
-            h('label', { className: 'ng-field' }, h('span', null, '状态'),
-              h('select', { className: 'ng-select', value: form.status || 'active', onChange: (e) => setForm((p) => ({ ...p, status: e.target.value })) },
-                h('option', { value: 'active' }, '活跃'),
-                h('option', { value: 'on_hold' }, '已搁置'))),
+            h('div', { className: 'ng-grid2' },
+              h('label', { className: 'ng-field' }, h('span', null, '状态'),
+                h('select', { className: 'ng-select', value: form.status || 'active', onChange: (e) => setForm((p) => ({ ...p, status: e.target.value })) },
+                  h('option', { value: 'active' }, '活跃'),
+                  h('option', { value: 'on_hold' }, '已搁置'))),
+              h('label', { className: 'ng-field' }, h('span', null, '绑定模型策略'),
+                h('select', { className: 'ng-select', value: form.strategyId || '', onChange: (e) => setForm((p) => ({ ...p, strategyId: e.target.value })) },
+                  (() => {
+                    const mp = snapshot?.settings?.modelPolicy || {};
+                    const strats = Array.isArray(mp.strategies) ? mp.strategies : [];
+                    const defStrat = strats.find((s) => s.id === mp.defaultStrategyId);
+                    return [
+                      h('option', { key: '__global__', value: '' }, defStrat ? `跟随全局默认（${defStrat.name}）` : '跟随全局默认'),
+                      ...strats.map((s) => h('option', { key: s.id, value: s.id }, `${s.name}${s.mode === 'fixed' ? ' · 固定' : ` · ${(s.rules || []).length}条规则`}`)),
+                    ];
+                  })()))),
             hostWs.length > 0 ? h('div', { className: 'ng-field' },
               h('span', null, `绑定工作区（已选 ${pickedWs.length}）`),
               h('div', { className: 'ng-ws-picker' },
@@ -646,7 +674,7 @@ NeigeClient.SettingsModal = function SettingsModal() {
 
   return h(NeigeClient.Portal, null,
     h('div', { className: 'ng-root ng-backdrop', 'data-ng-persona': persona, onMouseDown: (e) => { if (e.target === e.currentTarget) closeModal(); } },
-      h('div', { className: 'ng-modal', style: { width: 'min(620px, 100%)' } },
+      h('div', { className: 'ng-modal', style: { width: 'min(780px, 94vw)' } },
         h('div', { className: 'ng-modal-head' },
           h('div', { className: 'ng-row', style: { gap: 7 } },
             h(NeigeClient.SettingsIcon, { persona, size: 16 }),

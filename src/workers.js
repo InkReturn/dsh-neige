@@ -12,7 +12,14 @@ import {
   updateCommandDelivery,
   reconcileRunningRuns,
 } from './reducer.js';
-import { normalizeModelPolicy, normalizeWorkerPolicy } from './contract.js';
+import {
+  MODEL_TIER_DEFS,
+  normalizeModelPolicy,
+  normalizeWorkerPolicy,
+  normalizeRouteChain,
+  resolveEffectiveStrategy,
+  mergeEffectiveWorkerPolicy,
+} from './contract.js';
 
 const WORKER_PROMPT = `你是后台独立执行 Worker，只在当前指派任务的授权范围内工作。
 - 仅专注完成本任务及其目标，不直接管理全局项目账本。
@@ -309,30 +316,92 @@ export function createWorkerManager(ctx, store, options = {}) {
   }
 
   /**
-   * 解析本次 Worker 的精确模型路由并做只读目录预检。
-   * 优先级：对话临时指定 > 场景分流档位(modelTier) > 任务长期指定 > 项目专属默认 > Worker全局默认 > 宿主全局默认。
-   * @param {object} task 任务实体，提供 task.modelOverride / task.modelTier。
-   * @param {object|null} [project] 项目实体，提供 project.id 查 projectOverrides。
+   * 在命名策略中按显式规则键、旧版 modelTier 或任务关键词自上而下匹配自定义规则。
+   * @param {object|null} strategy 当前生效的命名策略。
+   * @param {object} task 任务实体（读取 title/desc 做关键词匹配）。
+   * @param {string|null} modelRule 显式规则 ID 或名称。
+   * @param {string|null} modelTier 兼容旧版场景档位键。
+   * @returns {object|null} 命中的规则对象；无命中返回 null。
+   */
+  function matchStrategyRule(strategy, task, modelRule, modelTier) {
+    if (!strategy || strategy.mode === 'fixed' || !Array.isArray(strategy.rules) || strategy.rules.length === 0) return null;
+    const explicitKey = String(modelRule || modelTier || '').trim().toLowerCase();
+    // 1. 显式传了 modelRule / modelTier 时优先按规则 id / 名称 / 关键词匹配。
+    if (explicitKey) {
+      const tierDef = MODEL_TIER_DEFS.find(d => d.key === explicitKey);
+      const tierLabel = tierDef ? tierDef.label.toLowerCase() : '';
+      const exact = strategy.rules.find(r => r.models?.length > 0 && (
+        r.id.toLowerCase() === explicitKey
+        || r.name.toLowerCase() === explicitKey
+      ));
+      if (exact) return exact;
+      const fuzzy = strategy.rules.find(r => r.models?.length > 0 && (
+        r.name.toLowerCase().includes(explicitKey)
+        || (tierLabel && (r.name.toLowerCase().includes(tierLabel.split('/')[0].trim()) || tierLabel.includes(r.name.toLowerCase())))
+        || (r.keywords || []).some(k => k.toLowerCase() === explicitKey)
+      ));
+      if (fuzzy) return fuzzy;
+    }
+    // 2. 未显式指定或未命中时，按任务标题与描述匹配规则关键词（自上而下第一条生效）。
+    const hay = `${task?.title || ''} ${task?.desc || task?.description || ''}`.toLowerCase();
+    if (hay.trim()) {
+      for (const r of strategy.rules) {
+        if (!r.models?.length || !Array.isArray(r.keywords) || r.keywords.length === 0) continue;
+        if (r.keywords.some(k => k && hay.includes(k.toLowerCase()))) return r;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 解析本次 Worker 的精确模型路由与故障转移链，并做只读目录预检。
+   * 优先级：对话临时指定 > 任务长期指定 > 生效策略命中规则 > 旧版档位 > 生效策略兜底链 > 旧版项目覆盖 > 旧版 Worker 默认 > 宿主全局默认。
+   * @param {object} task 任务实体，提供 task.modelOverride / task.modelTier / task.modelRule。
+   * @param {object|null} [project] 项目实体，提供 project.id / project.strategyId。
    * @param {object|null} [modelOverride] 主会话本次对话临时指定的 provider/model/effort。
-   * @param {string|null} [modelTier] 可选场景分流档位键（light/coding/reasoning/vision）。
-   * @returns {Promise<{provider:string,model:string,reasoningEffort?:string,source:string,info?:object,warnings:string[]}|null>}
+   * @param {string|null} [modelTier] 可选旧版场景分流档位键（light/coding/reasoning/vision）。
+   * @param {string|null} [modelRule] 可选自定义规则 ID 或名称。
+   * @returns {Promise<{provider:string,model:string,reasoningEffort?:string,source:string,strategyId?:string,ruleName?:string,fallbackChain?:Array<object>,info?:object,warnings:string[]}|null>}
    *   规范化模型配置；无任何可用配置时返回 null，让宿主继承自身默认绑定。
    * @throws {Error} 目录明确拒绝该精确大小写路由或 effort 时抛错，绝不静默改写模型。
    */
-  async function resolveWorkerModel(task, project = null, modelOverride = null, modelTier = null) {
-    // 1. 按 6 级结构化优先级解析，绝不把自由文本解析成模型授权。
+  async function resolveWorkerModel(task, project = null, modelOverride = null, modelTier = null, modelRule = null) {
+    // 1. 解析生效命名策略（项目专属绑定 > 全局默认策略）并匹配自定义规则。
     const mp = normalizeModelPolicy(store.getState()?.settings?.modelPolicy);
+    const { strategy, source: stratSource } = resolveEffectiveStrategy(mp, project);
     const tierKey = String(modelTier || task?.modelTier || '').trim();
+    const ruleKey = String(modelRule || task?.modelRule || '').trim();
+    const matchedRule = matchStrategyRule(strategy, task, ruleKey, tierKey);
     const tierRoute = tierKey ? mp.tiers?.[tierKey] : null;
     const projectRoute = project?.id ? mp.projectOverrides?.[project.id] : null;
     const globalSelection = ctx.get('agentDefaultModel')?.currentSelection?.();
+
+    const stratTag = strategy ? `${stratSource === 'project' ? '项目策略' : '全局策略'}:${strategy.name}` : '';
+    const rulePrimary = matchedRule?.models?.[0] ?? null;
+    const stratPrimary = strategy?.defaultModels?.[0] ?? null;
+
     let resolved = normalizeModel(modelOverride, '对话临时指定')
-      ?? normalizeModel(tierRoute, `场景档位:${tierKey}`)
       ?? normalizeModel(task?.modelOverride, '任务长期指定')
+      ?? normalizeModel(rulePrimary, `${stratTag}/${matchedRule?.name}`)
+      ?? normalizeModel(tierRoute, `场景档位:${tierKey}`)
+      ?? normalizeModel(stratPrimary, `${stratTag}${strategy?.mode === 'fixed' ? '/固定' : '/兜底'}`)
       ?? normalizeModel(projectRoute, `项目默认:${project?.short || project?.name || project?.id}`)
       ?? normalizeModel(mp.workerDefault, 'Worker默认策略')
       ?? normalizeModel(globalSelection, '全局默认');
     if (!resolved) return null;
+
+    // 1.1 组装本次执行专属有序故障转移链：命中规则剩余模型 → 生效策略兜底模型链 → 全局兜底链。
+    const mergedFallback = normalizeRouteChain([
+      ...(matchedRule?.models || []),
+      ...(strategy?.defaultModels || []),
+      ...(mp.fallbackChain || []),
+    ]);
+    resolved = {
+      ...resolved,
+      ...(strategy ? { strategyId: strategy.id, strategyName: strategy.name } : {}),
+      ...(matchedRule ? { ruleId: matchedRule.id, ruleName: matchedRule.name } : {}),
+      fallbackChain: mergedFallback,
+    };
     const warnings = [];
     const llm = ctx.get('llm');
     // 2. 仅在宿主提供只读目录解析能力时预检；禁止调用任何全局 selectModel。
@@ -863,15 +932,22 @@ export function createWorkerManager(ctx, store, options = {}) {
             const snapState = store.getState();
             const latestTask = snapState.tasks.find(t => t.id === task.id) || task;
             const latestRun = snapState.runs.find(r => r.id === run.id) || run;
-            const wpNow = normalizeWorkerPolicy(snapState.settings?.workerPolicy);
+            const latestProj = snapState.projects.find(p => p.id === latestTask?.projectId) || null;
             const mpNow = normalizeModelPolicy(snapState.settings?.modelPolicy);
+            const { strategy: effStrat } = resolveEffectiveStrategy(mpNow, latestProj);
+            const wpNow = mergeEffectiveWorkerPolicy(snapState.settings?.workerPolicy, effStrat);
+            const effectiveFallbackChain = normalizeRouteChain([
+              ...(Array.isArray(latestRun?.fallbackChain) ? latestRun.fallbackChain : []),
+              ...(effStrat?.defaultModels || []),
+              ...(mpNow.fallbackChain || []),
+            ]);
 
-            // 策略分支 1：开启 auto_fallback 且属于通道/限流/额度类错误（非熔断），按故障转移链自动原地换模续跑。
-            if (!wasCircuitBreak && wpNow.recoveryPolicy === 'auto_fallback' && isQuotaOrTransientModelError(errMsg) && mpNow.fallbackChain.length > 0) {
+            // 策略分支 1：开启 auto_fallback 且属于通道/限流/额度类错误（非熔断），按规则链 → 策略兜底链 → 全局转移链自动原地换模续跑。
+            if (!wasCircuitBreak && wpNow.recoveryPolicy === 'auto_fallback' && isQuotaOrTransientModelError(errMsg) && effectiveFallbackChain.length > 0) {
               const curKey = `${latestRun?.boundModel?.provider || latestRun?.requestedModel?.provider || ''}/${latestRun?.boundModel?.model || latestRun?.requestedModel?.model || ''}`;
               const triedSet = new Set(Array.isArray(latestRun?._autoFallbackTried) ? latestRun._autoFallbackTried : []);
               if (curKey !== '/') triedSet.add(curKey);
-              const nextRoute = mpNow.fallbackChain.find(r => !triedSet.has(`${r.provider}/${r.model}`));
+              const nextRoute = effectiveFallbackChain.find(r => !triedSet.has(`${r.provider}/${r.model}`));
               if (nextRoute) {
                 try {
                   await bgMutate(s => {
@@ -951,11 +1027,18 @@ export function createWorkerManager(ctx, store, options = {}) {
 
     // 3.6 Worker 私有提示词：动态合并交账契约 + Worker 策略开关 + 用户自定义全局补充纪律。
     // 3.7 当策略禁止 Worker 派生下级子代理时，在工具过滤层硬拦截 subagent 相关工具。
+    const readEffectiveWorkerPolicy = () => {
+      const s = store.getState();
+      const curTask = s?.tasks?.find(t => t.id === task.id) || task;
+      const curProj = s?.projects?.find(p => p.id === curTask?.projectId) || null;
+      const { strategy } = resolveEffectiveStrategy(s?.settings?.modelPolicy, curProj);
+      return mergeEffectiveWorkerPolicy(s?.settings?.workerPolicy, strategy);
+    };
     const WORKER_SUBAGENT_TOOLS = new Set(['subagent', 'subagent_fork', 'delegate_with_policy', 'workflow']);
     if (typeof agentCtx.on === 'function') {
       track(agentCtx.on('tools/filter', (list) => {
         if (!Array.isArray(list)) return list;
-        const wp = normalizeWorkerPolicy(store.getState()?.settings?.workerPolicy);
+        const wp = readEffectiveWorkerPolicy();
         if (wp.allowSubagents) return list;
         return list.filter(t => !WORKER_SUBAGENT_TOOLS.has(t?.name));
       }));
@@ -965,7 +1048,7 @@ export function createWorkerManager(ctx, store, options = {}) {
         name: 'neige:worker-contract',
         order: 1,
         text: () => {
-          const wp = normalizeWorkerPolicy(store.getState()?.settings?.workerPolicy);
+          const wp = readEffectiveWorkerPolicy();
           const parts = [WORKER_PROMPT];
           if (!wp.allowSubagents) {
             parts.push('- **禁止派生下级子代理**：本次策略已关闭子代理委派，请勿调用 subagent / subagent_fork / delegate_with_policy / workflow，所有工作在当前 Worker 内直接完成。');
@@ -1133,7 +1216,17 @@ export function createWorkerManager(ctx, store, options = {}) {
         current.workerPresence = 'idle';
         if (modelConfig) {
           current.requested = `${modelConfig.provider}/${modelConfig.model}${modelConfig.reasoningEffort ? ` (${modelConfig.reasoningEffort})` : ''}`;
-          current.requestedModel = { provider: modelConfig.provider, model: modelConfig.model, reasoningEffort: modelConfig.reasoningEffort, source: modelConfig.source };
+          current.requestedModel = {
+            provider: modelConfig.provider,
+            model: modelConfig.model,
+            reasoningEffort: modelConfig.reasoningEffort,
+            source: modelConfig.source,
+            ...(modelConfig.strategyName ? { strategyName: modelConfig.strategyName } : {}),
+            ...(modelConfig.ruleName ? { ruleName: modelConfig.ruleName } : {}),
+          };
+          if (Array.isArray(modelConfig.fallbackChain) && modelConfig.fallbackChain.length) {
+            current.fallbackChain = modelConfig.fallbackChain;
+          }
         }
         current.modelWarnings = modelConfig?.warnings ?? [];
       }
@@ -1243,7 +1336,7 @@ export function createWorkerManager(ctx, store, options = {}) {
       }
       if ((sideEffect.type === 'worker.dispatch' || sideEffect.type === 'worker.sendCommand') && run && task) {
         const project = state.projects.find(item => item.id === task.projectId);
-        const modelConfig = await resolveWorkerModel(task, project, sideEffect.modelOverride, sideEffect.modelTier);
+        const modelConfig = await resolveWorkerModel(task, project, sideEffect.modelOverride, sideEffect.modelTier, sideEffect.modelRule);
         entry = await ensureWorker(task, run, modelConfig);
       }
       const agent = entry?.agent ?? entry?.handle?.agent ?? entry?.handle;

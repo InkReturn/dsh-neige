@@ -145,18 +145,42 @@ export function buildSecretaryContext(state, opts = {}) {
     }),
   ].join('\n');
 
-  // 4.5 第 4 层（可选紧凑策略摘要）：只在用户配置了模型/Worker 策略时注入，让秘书按策略分流与派发。
+  // 4.5 第 4 层（可选紧凑策略摘要）：注入全局默认策略规则 + 项目专属绑定 + Worker 护栏，让秘书按策略分流派发。
   const mp = normalizeModelPolicy(state.settings?.modelPolicy);
   const wp = normalizeWorkerPolicy(state.settings?.workerPolicy);
   const fmtRoute = r => (r ? `${r.provider}/${r.model}${r.effort ? `(${r.effort})` : ''}` : '');
+  const fmtStrat = (s) => {
+    if (!s) return '';
+    if (s.mode === 'fixed') return `${s.name}[固定:${(s.defaultModels || []).map(fmtRoute).join('>') || '默认'}]`;
+    const ruleText = (s.rules || []).slice(0, 6).map(r => `${r.name}=${fmtRoute(r.models?.[0])}`).join(' | ');
+    const fbText = s.defaultModels?.length ? `兜底=${s.defaultModels.map(fmtRoute).join('>')}` : '';
+    return `${s.name}(${[ruleText, fbText].filter(Boolean).join(' ; ') || '未配模型'})`;
+  };
   const policyLines = [];
-  if (mp.workerDefault) policyLines.push(`  · Worker 默认模型：${fmtRoute(mp.workerDefault)}`);
-  const tierSummary = MODEL_TIER_DEFS
-    .filter(d => mp.tiers?.[d.key])
-    .map(d => `${d.key}=${fmtRoute(mp.tiers[d.key])}`);
-  if (tierSummary.length) policyLines.push(`  · 场景档位（派发传 modelTier）：${tierSummary.join(' | ')}`);
-  if (mp.fallbackChain.length) policyLines.push(`  · 故障转移链：${mp.fallbackChain.map(fmtRoute).join(' → ')}`);
-  if (mp.guidanceText) policyLines.push(`  · 模型选型规则：${briefText(mp.guidanceText, 240)}`);
+  const stratById = new Map((mp.strategies || []).map(s => [s.id, s]));
+  const defStrat = mp.defaultStrategyId ? stratById.get(mp.defaultStrategyId) : null;
+  if (defStrat) {
+    policyLines.push(`  · 全局默认策略：${fmtStrat(defStrat)}`);
+    if (defStrat.guidanceText) policyLines.push(`  · 策略选型说明：${briefText(defStrat.guidanceText, 200)}`);
+  }
+  const boundEntries = Object.entries(mp.projectBindings || {})
+    .map(([pid, sid]) => {
+      const p = projectOf(state, pid);
+      const s = stratById.get(sid);
+      return p && s ? `${p.short || p.name}→${fmtStrat(s)}` : '';
+    })
+    .filter(Boolean);
+  if (boundEntries.length) policyLines.push(`  · 项目专属策略：${boundEntries.slice(0, 5).join(' ； ')}`);
+  // 向下兼容旧版扁平字段展示。
+  if (!defStrat) {
+    if (mp.workerDefault) policyLines.push(`  · Worker 默认模型：${fmtRoute(mp.workerDefault)}`);
+    const tierSummary = MODEL_TIER_DEFS
+      .filter(d => mp.tiers?.[d.key])
+      .map(d => `${d.key}=${fmtRoute(mp.tiers[d.key])}`);
+    if (tierSummary.length) policyLines.push(`  · 场景档位（派发传 modelTier）：${tierSummary.join(' | ')}`);
+    if (mp.fallbackChain.length) policyLines.push(`  · 故障转移链：${mp.fallbackChain.map(fmtRoute).join(' → ')}`);
+    if (mp.guidanceText) policyLines.push(`  · 模型选型规则：${briefText(mp.guidanceText, 240)}`);
+  }
   policyLines.push(`  · Worker 护栏：并发上限 ${wp.maxConcurrent} | 单回合上限 ${wp.maxStepsPerTurn} 步 | 目录冲突=${wp.cwdConflictPolicy} | 异常恢复=${wp.recoveryPolicy}${wp.allowSubagents ? '' : ' | 禁子代理'}`);
   const layer4 = `【4. 当前模型与 Worker 策略（用户配置，只读遵循）】\n${policyLines.join('\n')}`;
 

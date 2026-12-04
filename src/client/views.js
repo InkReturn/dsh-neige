@@ -352,7 +352,7 @@ NeigeClient.FleetView = function FleetView({ ctx, onSwitchToChat }) {
 
 /** 2. 项目视图（双栏手动可编辑账本：支持直属独立任务、自由多标签组合筛选、行内快捷打标）。 */
 NeigeClient.ProjectsView = function ProjectsView({ ctx, onSwitchToChat }) {
-  const { snapshot, busy, act, openEditor, openCleanup } = NeigeClient.useNeige();
+  const { snapshot, busy, act, openEditor, openCleanup, openSettings } = NeigeClient.useNeige();
   const [selProjId, setSelProjId] = useState(null);
   const [projQuery, setProjQuery] = useState('');
   const [tagFilter, setTagFilter] = useState([]);
@@ -476,7 +476,29 @@ NeigeClient.ProjectsView = function ProjectsView({ ctx, onSwitchToChat }) {
                   disabled: busy,
                   onChange: (nextTags) => void act('project.update', { projectId: sel.id, tags: nextTags }).catch(() => {}),
                 })),
-              sel.policy ? h('div', { className: 'ng-muted', style: { marginTop: 6 } }, sel.policy) : null),
+              sel.policy ? h('div', { className: 'ng-muted', style: { marginTop: 6 } }, sel.policy) : null,
+              (() => {
+                const mp = snapshot?.settings?.modelPolicy || {};
+                const strats = Array.isArray(mp.strategies) ? mp.strategies : [];
+                const boundId = sel.strategyId || mp.projectBindings?.[sel.id] || '';
+                const defStrat = strats.find((s) => s.id === mp.defaultStrategyId) || null;
+                const activeStrat = strats.find((s) => s.id === boundId) || defStrat;
+                return h('div', { className: 'ng-proj-strat-bar' },
+                  h('span', { className: 'ng-muted' }, '模型策略：'),
+                  h('select', {
+                    className: 'ng-select',
+                    style: { maxWidth: 240 },
+                    value: boundId,
+                    disabled: busy,
+                    onChange: (e) => void act('project.update', { projectId: sel.id, strategyId: e.target.value || null }, { skipVersion: true }).catch(() => {}),
+                  },
+                    h('option', { value: '' }, defStrat ? `跟随全局默认（${defStrat.name}）` : '跟随全局默认（未配置）'),
+                    strats.map((s) => h('option', { key: s.id, value: s.id }, `${s.name}${s.mode === 'fixed' ? ' · 固定' : ` · ${(s.rules || []).length}条规则`}`))),
+                  boundId
+                    ? h('span', { className: 'ng-tag run' }, '项目专属')
+                    : (activeStrat ? h('span', { className: 'ng-tag' }, '继承全局') : null),
+                  h('button', { type: 'button', className: 'ng-link', onClick: () => openSettings() }, '管理策略'));
+              })()),
             h('div', { className: 'ng-row' },
               h('button', { className: 'ng-btn sm', onClick: () => openEditor({ kind: 'project', id: sel.id }) }, '编辑项目'),
               h('button', { className: 'ng-btn sm', onClick: () => openEditor({ kind: 'requirement', projectId: sel.id }) }, '＋ 新建需求'),
@@ -759,69 +781,173 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
       railCollapsed ? null : h(NeigeClient.StackRightRail, { ctx, onCollapse: toggleRail })));
 };
 
-/** 6. 规制 / 设置配置区（同时服务顶栏弹窗与 DSH 原生设置页 settings.section）。 */
-NeigeClient.ModelRouteSelect = function ModelRouteSelect({ value, modelOptions, placeholder = '继承上级默认', onChange }) {
-  const curKey = value?.provider && value?.model ? `${value.provider}::${value.model}` : '';
-  return h('div', { className: 'ng-row', style: { gap: 6, flex: 1, minWidth: 0 } },
-    h('select', {
-      className: 'ng-select ng-grow',
-      value: curKey,
-      onChange: (e) => {
-        const key = e.target.value;
-        if (!key) { onChange(null); return; }
-        const [provider, model] = key.split('::');
-        onChange({ provider, model, ...(value?.effort ? { effort: value.effort } : {}) });
-      },
+/**
+ * 可搜索 + Provider 分组的模型链选择器：
+ * - 支持按模型名 / 模型 ID / Provider 实时过滤
+ * - 展示当前有序模型链，支持每条模型独立选思考强度（按宿主元数据）、上移与移除
+ */
+NeigeClient.ModelChainEditor = function ModelChainEditor({
+  models = [],
+  modelGroups = [],
+  single = false,
+  placeholder = '+ 搜索并添加模型…',
+  onChange,
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+
+  const catalogByKey = useMemo(() => {
+    const map = new Map();
+    for (const g of modelGroups) {
+      for (const m of g.models) map.set(`${g.id}::${m.id}`, { ...m, provider: g.id, providerName: g.name });
+    }
+    return map;
+  }, [modelGroups]);
+
+  const filteredGroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const out = [];
+    for (const g of modelGroups) {
+      const pHay = `${g.id} ${g.name}`.toLowerCase();
+      const matched = g.models.filter((m) => {
+        if (!q) return true;
+        return pHay.includes(q) || m.id.toLowerCase().includes(q) || (m.name || '').toLowerCase().includes(q);
+      });
+      if (matched.length > 0) out.push({ ...g, models: matched });
+    }
+    return out;
+  }, [modelGroups, search]);
+
+  const pickedSet = useMemo(() => new Set((models || []).map((r) => `${r.provider}::${r.model}`)), [models]);
+
+  const toggleModel = (provider, modelId) => {
+    const key = `${provider}::${modelId}`;
+    if (single) {
+      onChange(pickedSet.has(key) ? [] : [{ provider, model: modelId }]);
+      setOpen(false);
+      return;
+    }
+    if (pickedSet.has(key)) {
+      onChange((models || []).filter((r) => `${r.provider}::${r.model}` !== key));
+    } else {
+      onChange([...(models || []), { provider, model: modelId }]);
+    }
+  };
+
+  const setEffort = (idx, effort) => {
+    const next = (models || []).map((r, i) => {
+      if (i !== idx) return r;
+      const copy = { provider: r.provider, model: r.model };
+      if (effort) copy.effort = effort;
+      return copy;
+    });
+    onChange(next);
+  };
+
+  const moveUp = (idx) => {
+    if (idx <= 0) return;
+    const next = [...(models || [])];
+    [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+    onChange(next);
+  };
+
+  const removeAt = (idx) => {
+    onChange((models || []).filter((_, i) => i !== idx));
+  };
+
+  return h('div', { className: 'ng-mpick' },
+    (models || []).length > 0 ? h('div', { className: 'ng-chain-list' },
+      models.map((item, idx) => {
+        const meta = catalogByKey.get(`${item.provider}::${item.model}`);
+        const efforts = Array.isArray(meta?.efforts) && meta.efforts.length > 0 ? meta.efforts : ['low', 'medium', 'high', 'max'];
+        return h('div', { key: `${item.provider}/${item.model}/${idx}`, className: 'ng-chain-item' },
+          !single ? h('span', { className: 'ng-scard-idx' }, `#${idx + 1}`) : null,
+          h('span', { className: 'ng-mono ng-grow ng-truncate', title: `${item.provider}/${item.model}` },
+            meta ? `${meta.providerName} / ${meta.name}` : `${item.provider}/${item.model}`),
+          h('select', {
+            className: 'ng-select',
+            style: { width: 90, flex: 'none', padding: '2px 6px', fontSize: 11.5 },
+            value: item.effort || '',
+            onChange: (e) => setEffort(idx, e.target.value),
+            'aria-label': '思考强度',
+          },
+            h('option', { value: '' }, '默认强度'),
+            efforts.map((ef) => h('option', { key: ef, value: ef }, ef))),
+          !single && idx > 0 ? h('button', { type: 'button', className: 'ng-link', onClick: () => moveUp(idx) }, '上移') : null,
+          h('button', { type: 'button', className: 'ng-link', onClick: () => removeAt(idx) }, '移除'));
+      })) : null,
+
+    h('button', {
+      type: 'button',
+      className: 'ng-mpick-trigger',
+      onClick: () => setOpen((v) => !v),
     },
-      h('option', { value: '' }, placeholder),
-      curKey && !modelOptions.some((m) => m.key === curKey)
-        ? h('option', { value: curKey }, `${value.provider} / ${value.model}（自定义）`)
-        : null,
-      modelOptions.map((m) => h('option', { key: m.key, value: m.key }, m.label))),
-    curKey ? h('select', {
-      className: 'ng-select',
-      style: { width: 88, flex: 'none' },
-      value: value?.effort || '',
-      onChange: (e) => onChange({ provider: value.provider, model: value.model, ...(e.target.value ? { effort: e.target.value } : {}) }),
-      'aria-label': '思考强度',
-    },
-      h('option', { value: '' }, '默认强度'),
-      h('option', { value: 'low' }, 'low'),
-      h('option', { value: 'medium' }, 'medium'),
-      h('option', { value: 'high' }, 'high'),
-      h('option', { value: 'max' }, 'max')) : null);
+      h('span', null, open ? '收起模型列表' : placeholder),
+      h('span', { className: 'ng-muted' }, open ? '▴' : '▾')),
+
+    open ? h('div', { className: 'ng-mpick-panel' },
+      h('div', { className: 'ng-row', style: { gap: 6 } },
+        h('input', {
+          className: 'ng-input ng-input-sm ng-grow',
+          value: search,
+          autoFocus: true,
+          onChange: (e) => setSearch(e.target.value),
+          placeholder: '搜索模型名称、ID 或 Provider…',
+        }),
+        search ? h('button', { type: 'button', className: 'ng-link', onClick: () => setSearch('') }, '清空') : null,
+        h('button', { type: 'button', className: 'ng-btn ghost sm', onClick: () => setOpen(false) }, '完成')),
+      h('div', { className: 'ng-mpick-groups' },
+        filteredGroups.length > 0 ? filteredGroups.map((g) => h('div', { key: g.id },
+          h('div', { className: 'ng-mpick-group-hd' },
+            h('span', null, g.name),
+            h('span', null, `${g.models.length}`)),
+          g.models.map((m) => {
+            const key = `${g.id}::${m.id}`;
+            const isPicked = pickedSet.has(key);
+            const orderIdx = isPicked ? (models || []).findIndex((r) => `${r.provider}::${r.model}` === key) + 1 : 0;
+            return h('button', {
+              key,
+              type: 'button',
+              className: `ng-mpick-opt${isPicked ? ' picked' : ''}`,
+              onClick: () => toggleModel(g.id, m.id),
+            },
+              h('span', { className: 'ng-truncate' }, m.name || m.id),
+              h('span', { className: 'ng-mono', style: { fontSize: 11, color: 'var(--ng-tertiary)' } },
+                isPicked ? (single ? '✓ 已选' : `✓ #${orderIdx}`) : m.id));
+          })))
+          : h('div', { className: 'ng-empty', style: { padding: '14px' } }, modelGroups.length === 0 ? '宿主暂无可用模型目录' : '无匹配模型'))) : null);
 };
 
+/** 6. 规制 / 设置配置区（同时服务顶栏弹窗与 DSH 原生设置页 settings.section）。 */
 NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
   const { snapshot, busy, act, ensureSecretary, secretaryLoading } = NeigeClient.useNeige();
   const [wsInput, setWsInput] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
   const [mpDraft, setMpDraft] = useState(null);
   const [wpDraft, setWpDraft] = useState(null);
-  const [projPick, setProjPick] = useState('');
+  const [editingStrat, setEditingStrat] = useState(null);
+  const [stratQuery, setStratQuery] = useState('');
+  const [ruleQuery, setRuleQuery] = useState('');
+  const [projBindPick, setProjBindPick] = useState('');
+  const [stratBindPick, setStratBindPick] = useState('');
 
   const H = NeigeClient.helpers;
   const persona = H.personaOf(snapshot);
   const secInfo = snapshot?.secretary || {};
 
-  const modelOptions = useMemo(() => {
+  const modelGroups = useMemo(() => {
     const raw = Array.isArray(snapshot?.modelCatalog) ? snapshot.modelCatalog : [];
-    const list = [];
+    const groups = [];
     for (const g of raw) {
       const provider = g?.id || g?.provider || (typeof g === 'string' ? g : '');
-      const models = Array.isArray(g?.models) ? g.models : [];
-      for (const m of models) {
-        const modelId = typeof m === 'string' ? m : (m?.id || m?.model || '');
-        if (!provider || !modelId) continue;
-        list.push({
-          key: `${provider}::${modelId}`,
-          provider,
-          model: modelId,
-          label: `${g.name || provider} / ${m?.name || modelId}`,
-        });
-      }
+      const models = (Array.isArray(g?.models) ? g.models : [])
+        .map((m) => (typeof m === 'string'
+          ? { id: m, name: m, efforts: [] }
+          : { id: m?.id || m?.model || '', name: m?.name || m?.id || m?.model || '', efforts: Array.isArray(m?.efforts) ? m.efforts : [] }))
+        .filter((m) => m.id);
+      if (provider && models.length > 0) groups.push({ id: provider, name: g?.name || provider, models });
     }
-    return list;
+    return groups;
   }, [snapshot?.modelCatalog]);
 
   useEffect(() => {
@@ -831,14 +957,21 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
   useEffect(() => {
     const mp = snapshot?.settings?.modelPolicy || {};
     setMpDraft({
+      defaultStrategyId: mp.defaultStrategyId || null,
+      strategies: Array.isArray(mp.strategies) ? mp.strategies.map((s) => ({
+        ...s,
+        defaultModels: Array.isArray(s.defaultModels) ? [...s.defaultModels] : [],
+        rules: Array.isArray(s.rules) ? s.rules.map((r) => ({ ...r, keywords: [...(r.keywords || [])], models: [...(r.models || [])] })) : [],
+        workerOverrides: {
+          allowSubagents: s.workerOverrides?.allowSubagents ?? null,
+          recoveryPolicy: s.workerOverrides?.recoveryPolicy ?? null,
+          extraPrompt: s.workerOverrides?.extraPrompt || '',
+        },
+      })) : [],
+      projectBindings: mp.projectBindings && typeof mp.projectBindings === 'object' ? { ...mp.projectBindings } : {},
       workerDefault: mp.workerDefault || null,
-      tiers: {
-        light: mp.tiers?.light || null,
-        coding: mp.tiers?.coding || null,
-        reasoning: mp.tiers?.reasoning || null,
-        vision: mp.tiers?.vision || null,
-      },
-      fallbackChain: Array.isArray(mp.fallbackChain) ? mp.fallbackChain : [],
+      tiers: { ...(mp.tiers || {}) },
+      fallbackChain: Array.isArray(mp.fallbackChain) ? [...mp.fallbackChain] : [],
       projectOverrides: mp.projectOverrides && typeof mp.projectOverrides === 'object' ? { ...mp.projectOverrides } : {},
       guidanceText: mp.guidanceText || '',
     });
@@ -869,22 +1002,138 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
     } catch { /* 取消选择 */ }
   };
 
-  const saveModelPolicy = () => {
-    if (!mpDraft) return;
-    void act('settings.update', { modelPolicy: mpDraft }).catch(() => {});
+  const persistModelPolicy = (nextMp) => {
+    setMpDraft(nextMp);
+    void act('settings.update', { modelPolicy: nextMp }).catch(() => {});
   };
+
   const saveWorkerPolicy = () => {
     if (!wpDraft) return;
     void act('settings.update', { workerPolicy: wpDraft }).catch(() => {});
   };
 
-  const tierDefs = [
-    ['light', '轻量扫仓 / 调研'],
-    ['coding', '常规开发 / 测试'],
-    ['reasoning', '深度方案 / 架构'],
-    ['vision', '视觉核验 / 截图'],
-  ];
+  const startNewStrategy = (template = null) => {
+    const id = `strat-${Date.now().toString(36)}`;
+    setRuleQuery('');
+    if (template === 'multi_scene') {
+      setEditingStrat({
+        isNew: true,
+        id,
+        name: '通用多场景分流策略',
+        description: '按任务场景自动路由不同模型，规则内按顺序故障转移',
+        mode: 'rules',
+        defaultModels: [],
+        rules: [
+          { id: 'rule-light', name: '扫仓 / 调研 / 文档', keywordsText: '调研, 盘点, 梳理, 文档, 排查', models: [] },
+          { id: 'rule-coding', name: '开发 / 修复 / 单测', keywordsText: '开发, 实现, 修复, 重构, 单测, bug', models: [] },
+          { id: 'rule-arch', name: '深度方案 / 架构评审', keywordsText: '方案, 架构, 设计, 评审, 疑难', models: [] },
+        ],
+        guidanceText: '',
+        workerOverrides: { allowSubagents: null, recoveryPolicy: null, extraPrompt: '' },
+      });
+      return;
+    }
+    setEditingStrat({
+      isNew: true,
+      id,
+      name: '',
+      description: '',
+      mode: 'rules',
+      defaultModels: [],
+      rules: [],
+      guidanceText: '',
+      workerOverrides: { allowSubagents: null, recoveryPolicy: null, extraPrompt: '' },
+    });
+  };
+
+  const openEditStrategy = (strat) => {
+    setRuleQuery('');
+    setEditingStrat({
+      isNew: false,
+      id: strat.id,
+      name: strat.name || '',
+      description: strat.description || '',
+      mode: strat.mode === 'fixed' ? 'fixed' : 'rules',
+      defaultModels: [...(strat.defaultModels || [])],
+      rules: (strat.rules || []).map((r) => ({
+        id: r.id,
+        name: r.name || '',
+        keywordsText: (r.keywords || []).join(', '),
+        models: [...(r.models || [])],
+      })),
+      guidanceText: strat.guidanceText || '',
+      workerOverrides: {
+        allowSubagents: strat.workerOverrides?.allowSubagents ?? null,
+        recoveryPolicy: strat.workerOverrides?.recoveryPolicy ?? null,
+        extraPrompt: strat.workerOverrides?.extraPrompt || '',
+      },
+    });
+  };
+
+  const duplicateStrategy = (strat) => {
+    if (!mpDraft) return;
+    const copy = {
+      ...strat,
+      id: `strat-${Date.now().toString(36)}`,
+      name: `${strat.name}（副本）`,
+      defaultModels: [...(strat.defaultModels || [])],
+      rules: (strat.rules || []).map((r, i) => ({ ...r, id: `${r.id || 'rule'}-${i + 1}`, keywords: [...(r.keywords || [])], models: [...(r.models || [])] })),
+      workerOverrides: { ...(strat.workerOverrides || {}) },
+    };
+    persistModelPolicy({ ...mpDraft, strategies: [...mpDraft.strategies, copy] });
+  };
+
+  const deleteStrategy = (stratId) => {
+    if (!mpDraft) return;
+    const nextStrategies = mpDraft.strategies.filter((s) => s.id !== stratId);
+    const nextBindings = { ...(mpDraft.projectBindings || {}) };
+    Object.keys(nextBindings).forEach((pid) => { if (nextBindings[pid] === stratId) delete nextBindings[pid]; });
+    const nextDefault = mpDraft.defaultStrategyId === stratId ? null : mpDraft.defaultStrategyId;
+    persistModelPolicy({ ...mpDraft, strategies: nextStrategies, projectBindings: nextBindings, defaultStrategyId: nextDefault });
+  };
+
+  const saveEditingStrategy = () => {
+    if (!mpDraft || !editingStrat) return;
+    const cleanName = String(editingStrat.name || '').trim();
+    if (!cleanName) return;
+    const built = {
+      id: editingStrat.id,
+      name: cleanName,
+      description: String(editingStrat.description || '').trim(),
+      mode: editingStrat.mode === 'fixed' ? 'fixed' : 'rules',
+      defaultModels: [...(editingStrat.defaultModels || [])],
+      rules: (editingStrat.rules || []).map((r, i) => ({
+        id: r.id || `rule-${i + 1}`,
+        name: String(r.name || '').trim() || `规则 ${i + 1}`,
+        keywords: String(r.keywordsText || '').split(/[,，、;\s]+/).map((k) => k.trim()).filter(Boolean),
+        models: [...(r.models || [])],
+      })),
+      guidanceText: String(editingStrat.guidanceText || '').trim(),
+      workerOverrides: {
+        allowSubagents: editingStrat.workerOverrides?.allowSubagents ?? null,
+        recoveryPolicy: editingStrat.workerOverrides?.recoveryPolicy || null,
+        extraPrompt: String(editingStrat.workerOverrides?.extraPrompt || '').trim(),
+      },
+    };
+    const exists = mpDraft.strategies.some((s) => s.id === built.id);
+    const nextStrategies = exists
+      ? mpDraft.strategies.map((s) => (s.id === built.id ? built : s))
+      : [...mpDraft.strategies, built];
+    const nextDefault = mpDraft.defaultStrategyId || (nextStrategies.length === 1 ? built.id : null);
+    persistModelPolicy({ ...mpDraft, strategies: nextStrategies, defaultStrategyId: nextDefault });
+    setEditingStrat(null);
+  };
+
   const projects = snapshot?.projects || [];
+  const strategies = mpDraft?.strategies || [];
+  const sq = stratQuery.trim().toLowerCase();
+  const visibleStrategies = strategies.filter((s) => {
+    if (!sq) return true;
+    const hay = `${s.name} ${s.description || ''} ${(s.rules || []).map((r) => `${r.name} ${(r.keywords || []).join(' ')} ${(r.models || []).map((m) => `${m.provider}/${m.model}`).join(' ')}`).join(' ')} ${(s.defaultModels || []).map((m) => `${m.provider}/${m.model}`).join(' ')}`.toLowerCase();
+    return hay.includes(sq);
+  });
+
+  const rq = ruleQuery.trim().toLowerCase();
 
   return h('div', { className: `ng-root ng-settings${compact ? ' compact' : ''}`, 'data-ng-persona': persona },
     h('div', { className: 'ng-set-card' },
@@ -908,102 +1157,263 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
           h('span', { className: 'ng-muted' }, '总经办 · 幕僚长 · 拍板 / 栈顶 · 齿轮设置')))),
 
     mpDraft ? h('div', { className: 'ng-set-card' },
-      h('div', { className: 'ng-row', style: { justifyContent: 'space-between' } },
-        h('h3', { className: 'ng-set-title' }, '模型策略（只读于秘书·仅用户可改）'),
-        h('button', { type: 'button', className: 'ng-btn primary sm', disabled: busy, onClick: saveModelPolicy }, '保存模型策略')),
-
-      h('div', { className: 'ng-field' },
-        h('span', null, 'Worker 默认模型（留空则沿用宿主全局默认）'),
-        h(NeigeClient.ModelRouteSelect, {
-          value: mpDraft.workerDefault,
-          modelOptions,
-          placeholder: '沿用宿主全局默认',
-          onChange: (v) => setMpDraft((p) => ({ ...p, workerDefault: v })),
-        })),
-
-      h('div', { className: 'ng-field' },
-        h('span', null, '场景分流档位（秘书派发时按任务类型自动匹配）'),
-        h('div', { className: 'ng-policy-grid' },
-          tierDefs.map(([key, label]) => h('div', { key, className: 'ng-policy-row' },
-            h('span', { className: 'ng-policy-lbl' }, label),
-            h(NeigeClient.ModelRouteSelect, {
-              value: mpDraft.tiers?.[key] || null,
-              modelOptions,
-              placeholder: '未指定（走默认）',
-              onChange: (v) => setMpDraft((p) => ({ ...p, tiers: { ...(p.tiers || {}), [key]: v } })),
-            }))))),
-
-      h('div', { className: 'ng-field' },
-        h('span', null, `故障转移链（按顺序切换，当前 ${mpDraft.fallbackChain.length} 个）`),
-        mpDraft.fallbackChain.length > 0 ? h('div', { className: 'ng-chain-list' },
-          mpDraft.fallbackChain.map((item, idx) => h('div', { key: `${item.provider}/${item.model}/${idx}`, className: 'ng-chain-item' },
-            h('span', { className: 'ng-scard-idx' }, `#${idx + 1}`),
-            h('span', { className: 'ng-mono ng-grow' }, `${item.provider}/${item.model}${item.effort ? ` (${item.effort})` : ''}`),
-            idx > 0 ? h('button', {
-              type: 'button', className: 'ng-link',
-              onClick: () => setMpDraft((p) => {
-                const next = [...p.fallbackChain];
-                [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                return { ...p, fallbackChain: next };
-              }),
-            }, '上移') : null,
+      editingStrat ? h(React.Fragment, null,
+        h('div', { className: 'ng-row', style: { justifyContent: 'space-between', flexWrap: 'wrap' } },
+          h('div', { className: 'ng-row', style: { gap: 8 } },
+            h('button', { type: 'button', className: 'ng-btn ghost sm', onClick: () => setEditingStrat(null) }, '← 返回策略库'),
+            h('h3', { className: 'ng-set-title' }, editingStrat.isNew ? '新建模型策略' : `编辑策略：${editingStrat.name}`)),
+          h('div', { className: 'ng-row', style: { gap: 6 } },
+            h('button', { type: 'button', className: 'ng-btn sm', onClick: () => setEditingStrat(null) }, '取消'),
             h('button', {
-              type: 'button', className: 'ng-link',
-              onClick: () => setMpDraft((p) => ({ ...p, fallbackChain: p.fallbackChain.filter((_, i) => i !== idx) })),
-            }, '移除')))) : null,
-        h(NeigeClient.ModelRouteSelect, {
-          value: null,
-          modelOptions,
-          placeholder: '+ 添加备选模型到转移链…',
-          onChange: (v) => {
-            if (!v) return;
-            setMpDraft((p) => {
-              const dup = p.fallbackChain.some((x) => x.provider === v.provider && x.model === v.model);
-              return dup ? p : { ...p, fallbackChain: [...p.fallbackChain, v] };
-            });
-          },
-        })),
+              type: 'button',
+              className: 'ng-btn primary sm',
+              disabled: busy || !String(editingStrat.name || '').trim(),
+              onClick: saveEditingStrategy,
+            }, '保存策略'))),
 
-      projects.length > 0 ? h('div', { className: 'ng-field' },
-        h('span', null, '项目专属默认模型'),
-        Object.keys(mpDraft.projectOverrides || {}).length > 0 ? h('div', { className: 'ng-chain-list' },
-          Object.entries(mpDraft.projectOverrides).map(([pid, route]) => {
-            const proj = projects.find((x) => x.id === pid);
-            return h('div', { key: pid, className: 'ng-chain-item' },
-              h('span', { className: 'ng-proj-chip' }, proj ? (proj.short || proj.name) : pid),
-              h('span', { className: 'ng-mono ng-grow' }, `${route.provider}/${route.model}${route.effort ? ` (${route.effort})` : ''}`),
-              h('button', {
-                type: 'button', className: 'ng-link',
-                onClick: () => setMpDraft((p) => {
-                  const next = { ...(p.projectOverrides || {}) };
-                  delete next[pid];
-                  return { ...p, projectOverrides: next };
-                }),
-              }, '移除'));
-          })) : null,
-        h('div', { className: 'ng-row', style: { gap: 6 } },
-          h('select', { className: 'ng-select', style: { width: 140, flex: 'none' }, value: projPick, onChange: (e) => setProjPick(e.target.value) },
-            h('option', { value: '' }, '选择项目…'),
-            projects.map((p) => h('option', { key: p.id, value: p.id }, p.name))),
-          h(NeigeClient.ModelRouteSelect, {
-            value: null,
-            modelOptions,
-            placeholder: '选择绑定模型…',
-            onChange: (v) => {
-              if (!projPick || !v) return;
-              setMpDraft((p) => ({ ...p, projectOverrides: { ...(p.projectOverrides || {}), [projPick]: v } }));
+        h('div', { className: 'ng-grid2' },
+          h('label', { className: 'ng-field' },
+            h('span', null, '策略名称 *'),
+            h('input', {
+              className: 'ng-input ng-input-sm',
+              value: editingStrat.name,
+              placeholder: '例如：日常开发策略 / 高精度架构策略 / 低成本扫仓',
+              onChange: (e) => setEditingStrat((p) => ({ ...p, name: e.target.value })),
+            })),
+          h('label', { className: 'ng-field' },
+            h('span', null, '路由模式'),
+            h('select', {
+              className: 'ng-select',
+              value: editingStrat.mode,
+              onChange: (e) => setEditingStrat((p) => ({ ...p, mode: e.target.value })),
             },
-          }))) : null,
+              h('option', { value: 'rules' }, '按自定义规则分流（支持关键词与规则名）'),
+              h('option', { value: 'fixed' }, '固定模型链（全部任务走同一有序链）')))),
 
-      h('label', { className: 'ng-field' },
-        h('span', null, '模型选型补充规则（注入秘书上下文）'),
-        h('textarea', {
-          className: 'ng-textarea',
-          rows: 2,
-          value: mpDraft.guidanceText,
-          placeholder: '例如：前端/文档优先轻量档位；多仓架构改动必须走深度档位',
-          onChange: (e) => setMpDraft((p) => ({ ...p, guidanceText: e.target.value })),
-        }))) : null,
+        h('label', { className: 'ng-field' },
+          h('span', null, '策略说明（可选）'),
+          h('input', {
+            className: 'ng-input ng-input-sm',
+            value: editingStrat.description,
+            placeholder: '简述适用项目或成本/质量倾向',
+            onChange: (e) => setEditingStrat((p) => ({ ...p, description: e.target.value })),
+          })),
+
+        editingStrat.mode === 'rules' ? h('div', { className: 'ng-field' },
+          h('div', { className: 'ng-row', style: { justifyContent: 'space-between', flexWrap: 'wrap' } },
+            h('span', null, `自定义场景规则（${editingStrat.rules.length} 条 · 自上而下匹配，规则内模型按序优先/故障转移）`),
+            h('div', { className: 'ng-row', style: { gap: 6 } },
+              editingStrat.rules.length > 2 ? h('input', {
+                className: 'ng-input ng-input-sm',
+                style: { width: 150 },
+                value: ruleQuery,
+                onChange: (e) => setRuleQuery(e.target.value),
+                placeholder: '搜索规则 / 关键词…',
+              }) : null,
+              h('button', {
+                type: 'button',
+                className: 'ng-btn sm',
+                onClick: () => setEditingStrat((p) => ({
+                  ...p,
+                  rules: [...p.rules, { id: `rule-${Date.now().toString(36)}`, name: '', keywordsText: '', models: [] }],
+                })),
+              }, '＋ 添加规则'))),
+
+          editingStrat.rules.length > 0 ? h('div', { className: 'ng-strat-list' },
+            editingStrat.rules.map((rule, rIdx) => {
+              if (rq) {
+                const hay = `${rule.name} ${rule.keywordsText} ${(rule.models || []).map((m) => `${m.provider}/${m.model}`).join(' ')}`.toLowerCase();
+                if (!hay.includes(rq)) return null;
+              }
+              return h('div', { key: rule.id || rIdx, className: 'ng-rule-card' },
+                h('div', { className: 'ng-rule-head' },
+                  h('span', { className: 'ng-scard-idx' }, `R${rIdx + 1}`),
+                  h('input', {
+                    className: 'ng-input ng-input-sm ng-grow',
+                    value: rule.name,
+                    placeholder: '规则/场景名，如：前端改造、架构评审、视觉验收',
+                    onChange: (e) => setEditingStrat((p) => ({
+                      ...p,
+                      rules: p.rules.map((x, i) => (i === rIdx ? { ...x, name: e.target.value } : x)),
+                    })),
+                  }),
+                  rIdx > 0 ? h('button', {
+                    type: 'button', className: 'ng-link',
+                    onClick: () => setEditingStrat((p) => {
+                      const next = [...p.rules];
+                      [next[rIdx - 1], next[rIdx]] = [next[rIdx], next[rIdx - 1]];
+                      return { ...p, rules: next };
+                    }),
+                  }, '上移') : null,
+                  h('button', {
+                    type: 'button', className: 'ng-link',
+                    onClick: () => setEditingStrat((p) => ({ ...p, rules: p.rules.filter((_, i) => i !== rIdx) })),
+                  }, '删除')),
+                h('input', {
+                  className: 'ng-input ng-input-sm',
+                  value: rule.keywordsText,
+                  placeholder: '自动触发关键词（逗号或空格分隔），如：UI, 页面, CSS, 样式',
+                  onChange: (e) => setEditingStrat((p) => ({
+                    ...p,
+                    rules: p.rules.map((x, i) => (i === rIdx ? { ...x, keywordsText: e.target.value } : x)),
+                  })),
+                }),
+                h(NeigeClient.ModelChainEditor, {
+                  models: rule.models,
+                  modelGroups,
+                  placeholder: '+ 搜索并选择本规则的优先模型链…',
+                  onChange: (nextModels) => setEditingStrat((p) => ({
+                    ...p,
+                    rules: p.rules.map((x, i) => (i === rIdx ? { ...x, models: nextModels } : x)),
+                  })),
+                }));
+            })) : h('div', { className: 'ng-empty', style: { padding: '12px' } }, '暂无自定义规则，点击「＋ 添加规则」创建，或仅配置下方兜底模型链')) : null,
+
+        h('div', { className: 'ng-field' },
+          h('span', null, editingStrat.mode === 'fixed' ? '固定模型链（按顺序主跑与故障转移）' : '兜底模型链（未命中规则时使用，并作为故障转移后备）'),
+          h(NeigeClient.ModelChainEditor, {
+            models: editingStrat.defaultModels,
+            modelGroups,
+            placeholder: '+ 搜索并添加兜底 / 备选模型…',
+            onChange: (nextModels) => setEditingStrat((p) => ({ ...p, defaultModels: nextModels })),
+          })),
+
+        h('label', { className: 'ng-field' },
+          h('span', null, '选型补充说明（注入秘书上下文）'),
+          h('textarea', {
+            className: 'ng-textarea',
+            rows: 2,
+            value: editingStrat.guidanceText,
+            placeholder: '例如：同组模型互斥不并发；简单排查无需动用重模型',
+            onChange: (e) => setEditingStrat((p) => ({ ...p, guidanceText: e.target.value })),
+          })),
+
+        h('div', { className: 'ng-field' },
+          h('span', null, '本策略专属 Worker 覆盖（可选，留空继承全局 Worker 策略）'),
+          h('div', { className: 'ng-grid2' },
+            h('label', { className: 'ng-field' },
+              h('span', null, '子代理派生'),
+              h('select', {
+                className: 'ng-select',
+                value: editingStrat.workerOverrides?.allowSubagents === null ? '' : String(editingStrat.workerOverrides.allowSubagents),
+                onChange: (e) => setEditingStrat((p) => ({
+                  ...p,
+                  workerOverrides: { ...(p.workerOverrides || {}), allowSubagents: e.target.value === '' ? null : e.target.value === 'true' },
+                })),
+              },
+                h('option', { value: '' }, '继承全局设置'),
+                h('option', { value: 'true' }, '允许派生子代理'),
+                h('option', { value: 'false' }, '禁止派生子代理'))),
+            h('label', { className: 'ng-field' },
+              h('span', null, '限流 / 中断恢复'),
+              h('select', {
+                className: 'ng-select',
+                value: editingStrat.workerOverrides?.recoveryPolicy || '',
+                onChange: (e) => setEditingStrat((p) => ({
+                  ...p,
+                  workerOverrides: { ...(p.workerOverrides || {}), recoveryPolicy: e.target.value || null },
+                })),
+              },
+                h('option', { value: '' }, '继承全局设置'),
+                h('option', { value: 'auto_fallback' }, '先按策略模型链自动换模续跑'),
+                h('option', { value: 'secretary' }, '交秘书接手重排'),
+                h('option', { value: 'pause' }, '停在异常态等人工')))),
+          h('input', {
+            className: 'ng-input ng-input-sm',
+            value: editingStrat.workerOverrides?.extraPrompt || '',
+            placeholder: '本策略追加给 Worker 的专属纪律（可选，叠加在全局纪律后）',
+            onChange: (e) => setEditingStrat((p) => ({
+              ...p,
+              workerOverrides: { ...(p.workerOverrides || {}), extraPrompt: e.target.value },
+            })),
+          })))
+        : h(React.Fragment, null,
+          h('div', { className: 'ng-row', style: { justifyContent: 'space-between', flexWrap: 'wrap' } },
+            h('h3', { className: 'ng-set-title' }, `模型策略库（${strategies.length} 套 · 秘书只读）`),
+            h('div', { className: 'ng-row', style: { gap: 6 } },
+              strategies.length === 0 ? h('button', { type: 'button', className: 'ng-btn sm', onClick: () => startNewStrategy('multi_scene') }, '从模板新建') : null,
+              h('button', { type: 'button', className: 'ng-btn primary sm', onClick: () => startNewStrategy() }, '＋ 新建策略'))),
+
+          strategies.length > 0 ? h('input', {
+            className: 'ng-input ng-input-sm',
+            value: stratQuery,
+            onChange: (e) => setStratQuery(e.target.value),
+            placeholder: '搜索策略名、规则名、关键词或模型 ID…',
+          }) : null,
+
+          visibleStrategies.length > 0 ? h('div', { className: 'ng-strat-list' },
+            visibleStrategies.map((s) => {
+              const isDef = mpDraft.defaultStrategyId === s.id;
+              const boundProjects = projects.filter((p) => (p.strategyId || mpDraft.projectBindings?.[p.id]) === s.id);
+              return h('div', { key: s.id, className: `ng-strat-card${isDef ? ' default' : ''}` },
+                h('div', { className: 'ng-strat-head' },
+                  h('div', { className: 'ng-row', style: { gap: 6 } },
+                    h('strong', null, s.name),
+                    isDef ? h('span', { className: 'ng-tag run' }, '全局默认') : null,
+                    h('span', { className: 'ng-tag' }, s.mode === 'fixed' ? '固定模型链' : `${(s.rules || []).length} 条规则`)),
+                  h('div', { className: 'ng-row', style: { gap: 8 } },
+                    !isDef ? h('button', {
+                      type: 'button', className: 'ng-link', disabled: busy,
+                      onClick: () => persistModelPolicy({ ...mpDraft, defaultStrategyId: s.id }),
+                    }, '设为全局默认') : h('button', {
+                      type: 'button', className: 'ng-link', disabled: busy,
+                      onClick: () => persistModelPolicy({ ...mpDraft, defaultStrategyId: null }),
+                    }, '取消默认'),
+                    h('button', { type: 'button', className: 'ng-link', onClick: () => openEditStrategy(s) }, '编辑'),
+                    h('button', { type: 'button', className: 'ng-link', disabled: busy, onClick: () => duplicateStrategy(s) }, '复制'),
+                    h('button', { type: 'button', className: 'ng-link', disabled: busy, onClick: () => deleteStrategy(s.id) }, '删除'))),
+                s.description ? h('div', { className: 'ng-muted' }, s.description) : null,
+                h('div', { className: 'ng-strat-chips' },
+                  (s.rules || []).map((r) => h('span', { key: r.id, className: 'ng-metric-pill' },
+                    `${r.name}: ${r.models?.[0] ? `${r.models[0].model}${r.models.length > 1 ? ` +${r.models.length - 1}` : ''}` : '未选模型'}`)),
+                  (s.defaultModels || []).length > 0
+                    ? h('span', { className: 'ng-metric-pill' }, `${s.mode === 'fixed' ? '固定' : '兜底'}: ${s.defaultModels.map((m) => m.model).join(' → ')}`)
+                    : null,
+                  boundProjects.map((bp) => h('span', { key: bp.id, className: 'ng-proj-chip' }, `绑定:${bp.short || bp.name}`))));
+            }))
+            : h('div', { className: 'ng-empty', style: { padding: '14px' } },
+              strategies.length === 0 ? '尚未创建策略；可点击「＋ 新建策略」或「从模板新建」组合自定义规则与模型链' : '未匹配到相关策略或规则'),
+
+          projects.length > 0 && strategies.length > 0 ? h('div', { className: 'ng-field', style: { marginTop: 4 } },
+            h('span', null, '特殊项目专属策略绑定（也可在「项目」视图直接切换）'),
+            Object.keys(mpDraft.projectBindings || {}).length > 0 ? h('div', { className: 'ng-chain-list' },
+              Object.entries(mpDraft.projectBindings).map(([pid, sid]) => {
+                const proj = projects.find((x) => x.id === pid);
+                const st = strategies.find((x) => x.id === sid);
+                if (!proj || !st) return null;
+                return h('div', { key: pid, className: 'ng-chain-item' },
+                  h('span', { className: 'ng-proj-chip' }, proj.name),
+                  h('span', { className: 'ng-muted' }, '→'),
+                  h('span', { className: 'ng-grow' }, st.name),
+                  h('button', {
+                    type: 'button', className: 'ng-link', disabled: busy,
+                    onClick: () => {
+                      const next = { ...(mpDraft.projectBindings || {}) };
+                      delete next[pid];
+                      persistModelPolicy({ ...mpDraft, projectBindings: next });
+                    },
+                  }, '恢复继承默认'));
+              })) : null,
+            h('div', { className: 'ng-row', style: { gap: 6 } },
+              h('select', { className: 'ng-select ng-grow', value: projBindPick, onChange: (e) => setProjBindPick(e.target.value) },
+                h('option', { value: '' }, '选择特殊项目…'),
+                projects.map((p) => h('option', { key: p.id, value: p.id }, p.name))),
+              h('select', { className: 'ng-select ng-grow', value: stratBindPick, onChange: (e) => setStratBindPick(e.target.value) },
+                h('option', { value: '' }, '选择绑定策略…'),
+                strategies.map((s) => h('option', { key: s.id, value: s.id }, s.name))),
+              h('button', {
+                type: 'button',
+                className: 'ng-btn sm',
+                disabled: busy || !projBindPick || !stratBindPick,
+                onClick: () => {
+                  persistModelPolicy({
+                    ...mpDraft,
+                    projectBindings: { ...(mpDraft.projectBindings || {}), [projBindPick]: stratBindPick },
+                  });
+                  setProjBindPick('');
+                  setStratBindPick('');
+                },
+              }, '绑定'))) : null)) : null,
 
     wpDraft ? h('div', { className: 'ng-set-card' },
       h('div', { className: 'ng-row', style: { justifyContent: 'space-between' } },

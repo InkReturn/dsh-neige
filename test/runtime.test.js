@@ -897,3 +897,85 @@ test('模型策略场景分流(modelTier)、项目默认覆盖、禁止子代理
   assert.equal(afterRun1.requestedModel.model, 'flagship-model', '429 后应自动切至 fallbackChain 下一个模型');
   assert.equal(afterRun1.status, 'running', '自动换模续跑后状态恢复 running');
 });
+
+test('命名策略自定义规则关键词匹配、项目专属策略绑定覆盖与规则内有序模型链 429 自动故障转移', async (t) => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  let specialProjId = null;
+  await runtime.store.mutate(s => {
+    const p = applyAction(s, 'project.create', { name: '核心架构项目' }).data;
+    specialProjId = p.id;
+    applyAction(s, 'settings.update', {
+      modelPolicy: {
+        defaultStrategyId: 'strat-default',
+        strategies: [
+          {
+            id: 'strat-default',
+            name: '日常策略',
+            mode: 'rules',
+            rules: [
+              {
+                id: 'rule-ui',
+                name: '前端样式',
+                keywords: ['CSS', '页面样式'],
+                models: [
+                  { provider: 'demo-provider', model: 'fast-model', effort: 'high' },
+                  { provider: 'demo-provider', model: 'reasoning-model', effort: 'max' },
+                ],
+              },
+            ],
+            defaultModels: [{ provider: 'demo-provider', model: 'longctx-model' }],
+          },
+          {
+            id: 'strat-special',
+            name: '核心架构专属',
+            mode: 'fixed',
+            defaultModels: [
+              { provider: 'demo-provider', model: 'flagship-model', effort: 'max' },
+              { provider: 'demo-provider', model: 'reasoning-model', effort: 'high' },
+            ],
+            workerOverrides: { allowSubagents: false, recoveryPolicy: 'auto_fallback', extraPrompt: '核心仓禁止跳过单测' },
+          },
+        ],
+        projectBindings: { [p.id]: 'strat-special' },
+      },
+      workerPolicy: {
+        maxConcurrent: 4,
+        recoveryPolicy: 'auto_fallback',
+        allowSubagents: true,
+      },
+    });
+    return { ok: true };
+  });
+
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const dispatchTool = tools.find(item => item.name === 'neige_dispatch_task');
+
+  // 1. 直属任务按关键词「页面样式」自动命中全局默认策略的「前端样式」规则，遇 429 自动切换至规则内第 2 模型。
+  const d1 = await dispatchTool.execute({ title: '调整登录页页面样式', desc: '优化按钮间距', cwd: 'D:/Dev/ui' }, { agent: { id: 'main-session' } });
+  assert.equal(d1.ok, true);
+  const run1 = runtime.store.getState().runs.find(r => r.id === d1.data.run.id);
+  assert.equal(run1.requestedModel.model, 'fast-model');
+  assert.equal(run1.requestedModel.ruleName, '前端样式');
+  assert.equal(run1.requestedModel.reasoningEffort, 'high');
+
+  const agent1 = runtime.host.agents.get(run1.sessionId).agent;
+  runtime.host.emitSession(run1.sessionId, 'turn/start', { turn: 1 });
+  runtime.host.emitSession(run1.sessionId, 'turn/end', {
+    turn: 1,
+    reason: { kind: 'error', error: { code: '429', message: 'quota exhausted' } },
+  });
+  await waitFor(() => agent1.inbox.length >= 2);
+  const run1After = runtime.store.getState().runs.find(r => r.id === run1.id);
+  assert.equal(run1After.requestedModel.model, 'reasoning-model', '应顺位切换到命中规则的第 2 个模型');
+
+  // 2. 特殊项目任务自动应用绑定的「核心架构专属」策略，且策略级 workerOverrides(allowSubagents=false) 覆盖全局 true。
+  const d2 = await dispatchTool.execute({ title: '调整核心页页面样式', projectId: specialProjId, cwd: 'D:/Dev/core' }, { agent: { id: 'main-session' } });
+  assert.equal(d2.ok, true);
+  const run2 = runtime.store.getState().runs.find(r => r.id === d2.data.run.id);
+  assert.equal(run2.requestedModel.model, 'flagship-model', '项目专属固定策略应优先于全局策略');
+  assert.equal(run2.requestedModel.strategyName, '核心架构专属');
+  const filter2 = runtime.host.listeners.get(run2.sessionId).get('tools/filter')[0];
+  const filtered2 = filter2([{ name: 'read' }, { name: 'subagent' }]);
+  assert.deepEqual(filtered2.map(x => x.name), ['read'], '项目策略 allowSubagents=false 应覆盖全局 allowSubagents=true');
+});

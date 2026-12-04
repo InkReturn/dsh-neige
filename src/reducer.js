@@ -577,7 +577,14 @@ function actProjectCreate(state, args) {
   const name = String(args.name || '').trim();
   ensure(name, '请填写项目名称');
   ensure(!state.projects.some(p => p.name === name), `项目「${name}」已存在`);
-  // 2. 组装项目实体并入账。
+  // 2. 组装项目实体并入账（如指定了 strategyId 则同步写入 modelPolicy.projectBindings）。
+  const mp = normalizeModelPolicy(state.settings?.modelPolicy);
+  let strategyId = null;
+  if (args.strategyId !== undefined && args.strategyId !== null && String(args.strategyId).trim() !== '') {
+    const sid = String(args.strategyId).trim();
+    ensure(mp.strategies.some(s => s.id === sid), `绑定的模型策略不存在：${sid}`);
+    strategyId = sid;
+  }
   const proj = {
     id: uid(state, 'proj'),
     name,
@@ -587,16 +594,21 @@ function actProjectCreate(state, args) {
     status: 'active',
     ageDays: 0,
     policy: String(args.policy || '').trim() || '新项目默认规则',
+    strategyId,
   };
   state.projects.push(proj);
+  if (strategyId) {
+    mp.projectBindings[proj.id] = strategyId;
+    state.settings.modelPolicy = mp;
+  }
   recordChange(state, `新建项目「${name}」`);
   return { ok: true, data: proj, summary: `已新建项目「${name}」` };
 }
 
 /**
- * 编辑项目基础信息（名称/简称/标签/规则/状态/工作区绑定）。
+ * 编辑项目基础信息（名称/简称/标签/规则/状态/工作区绑定/专属模型策略绑定）。
  * @param {object} state 账本状态对象。
- * @param {object} args 参数：projectId 必填；name/short/tags/policy/status/workspaceIds 按需覆盖，status 仅 'active'|'on_hold'。
+ * @param {object} args 参数：projectId 必填；name/short/tags/policy/status/workspaceIds/strategyId 按需覆盖，status 仅 'active'|'on_hold'。
  * @returns {{ok:true,data:object,summary:string}} data 为更新后的项目实体。
  */
 function actProjectUpdate(state, args) {
@@ -615,6 +627,19 @@ function actProjectUpdate(state, args) {
   if (args.policy !== undefined) proj.policy = String(args.policy);
   if (args.status !== undefined) proj.status = args.status;
   if (args.workspaceIds !== undefined) proj.workspaceIds = [...args.workspaceIds];
+  if (args.strategyId !== undefined) {
+    const mp = normalizeModelPolicy(state.settings?.modelPolicy);
+    const sid = args.strategyId ? String(args.strategyId).trim() : '';
+    if (sid) {
+      ensure(mp.strategies.some(s => s.id === sid), `绑定的模型策略不存在：${sid}`);
+      proj.strategyId = sid;
+      mp.projectBindings[proj.id] = sid;
+    } else {
+      proj.strategyId = null;
+      delete mp.projectBindings[proj.id];
+    }
+    state.settings.modelPolicy = mp;
+  }
   recordChange(state, `编辑项目「${proj.name}」`);
   return { ok: true, data: proj, summary: `已更新项目「${proj.name}」` };
 }
@@ -645,6 +670,10 @@ function actProjectDelete(state, args) {
   state.stackOrder = state.stackOrder.filter(ref => !inProject(ref));
   state.laterOrder = state.laterOrder.filter(ref => !inProject(ref));
   state.projects = state.projects.filter(p => p.id !== proj.id);
+  if (state.settings?.modelPolicy) {
+    delete state.settings.modelPolicy.projectBindings?.[proj.id];
+    delete state.settings.modelPolicy.projectOverrides?.[proj.id];
+  }
   recordChange(state, `删除项目「${proj.name}」（级联清理 ${taskIds.size} 任务 / ${reqIds.size} 需求）`);
   return { ok: true, data: { projectId: proj.id, removedTasks: taskIds.size, removedRequirements: reqIds.size }, summary: `已删除项目「${proj.name}」及其全部关联记录` };
 }
@@ -1021,6 +1050,7 @@ function actTaskDispatch(state, args) {
       commandId: command.id,
       modelOverride: args.modelOverride ?? t.modelOverride ?? null,
       modelTier: args.modelTier || t.modelTier || null,
+      modelRule: args.modelRule || t.modelRule || null,
     },
   };
 }
@@ -1295,6 +1325,8 @@ function actTaskRestartError(state, args) {
       runId: newRun.id,
       commandId: command.id,
       modelOverride: effectiveModel,
+      modelTier: args.modelTier || t.modelTier || null,
+      modelRule: args.modelRule || t.modelRule || null,
     },
   };
 }
@@ -1633,9 +1665,13 @@ function actSettingsUpdate(state, args) {
   if (args.autoNotify !== undefined) state.settings.autoNotify = args.autoNotify !== false;
   // 4. 覆盖演示模式开关（仅供自动化测试）。
   if (args.demoMode !== undefined) state.settings.demoMode = args.demoMode === true;
-  // 5. 更新模型策略与 Worker 执行策略（规范化校验，保证合法结构与边界）。
+  // 5. 更新模型策略与 Worker 执行策略（规范化校验，并同步回写各项目 strategyId 保证单一真源）。
   if (args.modelPolicy !== undefined) {
-    state.settings.modelPolicy = normalizeModelPolicy(args.modelPolicy);
+    const nextMp = normalizeModelPolicy(args.modelPolicy);
+    state.settings.modelPolicy = nextMp;
+    for (const p of state.projects || []) {
+      p.strategyId = nextMp.projectBindings[p.id] || null;
+    }
   }
   if (args.workerPolicy !== undefined) {
     state.settings.workerPolicy = normalizeWorkerPolicy(args.workerPolicy);

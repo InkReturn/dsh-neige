@@ -781,6 +781,45 @@ test('time.updateDates 手改截止与回访；settings.update 校验 persona �
   updateCommandDelivery(state, r1.sideEffect.commandId, 'delivered', { sessionId: 's-1' });
   const t2 = applyAction(state, 'task.create', { title: '第二任务', cwd: 'D:/Dev/other' }).data;
   assert.throws(() => applyAction(state, 'task.dispatch', { taskId: t2.id }), /并发上限/);
+
+  // 验证命名策略库、项目专属绑定双向同步与删项目级联清理。
+  const pSpecial = applyAction(state, 'project.create', { name: '特殊重点项目' }).data;
+  const s6 = applyAction(state, 'settings.update', {
+    modelPolicy: {
+      defaultStrategyId: 'strat-global',
+      strategies: [
+        {
+          id: 'strat-global',
+          name: '全局标准策略',
+          mode: 'rules',
+          rules: [{ id: 'r-ui', name: '前端改造', keywords: ['UI', '样式'], models: [{ provider: 'demo-provider', model: 'fast-model' }] }],
+          defaultModels: [{ provider: 'demo-provider', model: 'reasoning-model', effort: 'high' }],
+        },
+        {
+          id: 'strat-vip',
+          name: '重点项目高精度策略',
+          mode: 'fixed',
+          defaultModels: [{ provider: 'demo-provider', model: 'flagship-model', effort: 'max' }],
+          workerOverrides: { allowSubagents: false, recoveryPolicy: 'auto_fallback', extraPrompt: '重点项目严禁擅自改表' },
+        },
+      ],
+      projectBindings: { [pSpecial.id]: 'strat-vip' },
+    },
+  });
+  assert.equal(s6.data.modelPolicy.strategies.length, 2);
+  assert.equal(pSpecial.strategyId, 'strat-vip', 'settings.update 应同步回写项目 strategyId');
+  const ctxStrat = buildSecretaryContext(state);
+  assert.match(ctxStrat, /全局默认策略：全局标准策略/);
+  assert.match(ctxStrat, /项目专属策略：特殊重→重点项目高精度策略/);
+
+  // 经 project.update 改绑/解绑策略应同步更新 modelPolicy.projectBindings。
+  applyAction(state, 'project.update', { projectId: pSpecial.id, strategyId: null });
+  assert.equal(pSpecial.strategyId, null);
+  assert.equal(state.settings.modelPolicy.projectBindings[pSpecial.id], undefined);
+  applyAction(state, 'project.update', { projectId: pSpecial.id, strategyId: 'strat-vip' });
+  assert.equal(state.settings.modelPolicy.projectBindings[pSpecial.id], 'strat-vip');
+  applyAction(state, 'project.delete', { projectId: pSpecial.id, confirmName: '特殊重点项目' });
+  assert.equal(state.settings.modelPolicy.projectBindings[pSpecial.id], undefined, '删除项目应清理专属策略绑定');
 });
 
 test('p0.trigger 登记事故入栈顶并点亮横幅；p0.dismiss 只清横幅不丢事项', () => {
