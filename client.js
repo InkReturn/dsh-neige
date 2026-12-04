@@ -328,8 +328,8 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
 .ng-scard-title { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 500; cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
 .ng-scard-title:hover { text-decoration: underline; text-underline-offset: 2px; }
 .ng-scard-r2 { font-size: 11.5px; color: var(--ng-muted); margin: 3px 0 6px 20px; }
-.ng-scard-r3 { display: flex; align-items: center; gap: 5px; margin-left: 20px; }
-.ng-scard-ops { margin-left: auto; display: flex; gap: 4px; opacity: 0; transition: opacity var(--ds-transition-duration-fast, .1s); }
+.ng-scard-r3 { display: flex; align-items: center; gap: 5px; margin-left: 20px; flex-wrap: wrap; }
+.ng-scard-ops { margin-left: auto; display: flex; gap: 6px; opacity: .88; transition: opacity var(--ds-transition-duration-fast, .1s); }
 .ng-scard:hover .ng-scard-ops { opacity: 1; }
 .ng-later { flex: none; border-top: var(--dsh-hairline-width, 1px) solid var(--ng-line); background: var(--ng-sidebar); }
 .ng-later-head {

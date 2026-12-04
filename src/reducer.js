@@ -1108,14 +1108,35 @@ function actTaskVerify(state, args) {
   };
   state.verifications.push(ver);
   if (pass) {
-    // 3. 通过：任务 done、Run completed、联动 slice 与需求候验状态，弹出处理栈。
+    // 3. 通过：任务 done、Run completed、联动 slice 状态；若需求下全部切片均已通过则自动整单结案弹出处理栈，
+    //    仅当全部必过项通过但仍有非必过切片未过时才进入 candidate_acceptance 待整单确认。
     t.status = 'done';
     if (run) run.status = 'completed';
     if (t.sliceId && t.requirementId) {
       const req = findRequirement(state, t.requirementId);
       const slice = req?.slices.find(s => s.id === t.sliceId);
       if (slice) slice.status = 'passed';
-      if (req && req.slices.filter(s => s.critical).every(s => s.status === 'passed')) req.status = 'candidate_acceptance';
+      if (req && req.slices.length > 0) {
+        const allPassed = req.slices.every(s => s.status === 'passed');
+        const criticals = req.slices.filter(s => s.critical);
+        const allCriticalPassed = criticals.length > 0 && criticals.every(s => s.status === 'passed');
+        if (allPassed) {
+          req.status = 'accepted';
+          removeFromStack(state, 'requirement', req.id);
+          state.laterOrder = (state.laterOrder || []).filter(ref => !(ref.kind === 'requirement' && ref.id === req.id));
+          state.verifications.push({
+            id: uid(state, 'ver'),
+            targetType: 'requirement',
+            targetId: req.id,
+            verdict: 'passed',
+            verifiedAt: new Date().toISOString(),
+            reason: '全部验收切片均已逐项通过，自动整单结案',
+          });
+          recordChange(state, `需求「${req.title}」全部切片已验收通过，自动整单结案`);
+        } else if (allCriticalPassed) {
+          req.status = 'candidate_acceptance';
+        }
+      }
     }
     removeFromStack(state, 'task', t.id);
     recordChange(state, `验收通过「${t.title}」，已弹出处理栈`);

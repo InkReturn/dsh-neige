@@ -511,20 +511,33 @@ test('旧 Run 证据不抵扣新 Run：打回后必须补本轮证据才能验�
   assert.ok(!state.stackOrder.some(r => r.id === task.id));
 });
 
-test('task.verify 打回必须带 reason；通过后联动 slice 与需求候验状态', () => {
+test('task.verify 打回必须带 reason；通过后全切片完成自动结单，仅必过项完成转候验', () => {
   const s = createDemoSeedState();
   syncStack(s);
   // 打回无 reason 拒绝。
   assert.throws(() => applyAction(s, 'task.verify', { taskId: 't-guide', pass: false }), /原因/);
-  // t-guide 本轮证据齐备（r-guide-2），验收通过。
+  // t-guide 是 req-guide 唯一切片且本轮证据齐备（r-guide-2），验收通过后需求自动整单结案并弹出处理栈。
   const gate = canAcceptTask(s, 't-guide');
   assert.equal(gate.ok, true, '演示数据 r-guide-2 证据应齐备');
   applyAction(s, 'task.verify', { taskId: 't-guide', pass: true });
   const req = s.requirements.find(r => r.id === 'req-guide');
   assert.equal(req.slices[0].status, 'passed');
-  assert.equal(req.status, 'candidate_acceptance', '全部 critical 通过后需求转候验');
+  assert.equal(req.status, 'accepted', '全部切片均已逐项通过后需求自动整单结案');
   syncStack(s);
-  assert.ok(s.stackOrder.some(r => r.kind === 'requirement' && r.id === 'req-guide'), '需求候验应入栈');
+  assert.ok(!s.stackOrder.some(r => r.kind === 'requirement' && r.id === 'req-guide'), '已自动结案的需求不应滞留处理栈');
+
+  // 若存在未通过的非必过切片，则全部必过切片通过后进入 candidate_acceptance 留待人工确认。
+  const req2 = s.requirements.find(r => r.id === 'req-merge');
+  req2.slices[1].critical = false;
+  req2.slices[1].status = 'pending';
+  const tMerge = s.tasks.find(t => t.id === 't-merge');
+  tMerge.status = 'review';
+  tMerge.acceptance = ['校验通过'];
+  s.evidence.push({ id: 'ev-m-1', taskId: 't-merge', runId: 'r-merge-1', criterion: '校验通过', title: '实测通过', kind: 'test', source: 'worker' });
+  applyAction(s, 'task.verify', { taskId: 't-merge', pass: true });
+  assert.equal(req2.status, 'candidate_acceptance', '非必过切片未完成时应留候验待确认');
+  syncStack(s);
+  assert.ok(s.stackOrder.some(r => r.kind === 'requirement' && r.id === 'req-merge'), '候验需求应入栈');
 });
 
 test('task.supplyEvidence 拒绝无来源证据；齐备时 candidate_acceptance 转 review', () => {
