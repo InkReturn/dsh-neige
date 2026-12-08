@@ -22,8 +22,17 @@ const FILES = [
   'src/workers.js',
   'src/tools.js',
   'src/api.js',
+  'src/client/styles.js',
+  'src/client/api.js',
+  'src/client/components.js',
+  'src/client/pixel-layout.js',
+  'src/client/pixel-renderer.js',
+  'src/client/pixel-world.js',
+  'src/client/views.js',
+  'src/client/entry.js',
   'test/ledger.test.js',
   'test/runtime.test.js',
+  'test/pixel-layout.test.js',
 ];
 
 let checked = 0;

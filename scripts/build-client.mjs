@@ -10,6 +10,8 @@ const PARTS = [
   'src/client/styles.js',
   'src/client/api.js',
   'src/client/components.js',
+  'src/client/pixel-layout.js',
+  'src/client/pixel-renderer.js',
   'src/client/pixel-world.js',
   'src/client/views.js',
   'src/client/entry.js',

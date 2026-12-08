@@ -35,7 +35,7 @@
 
 ```text
 dsh-neige/
-├── index.js                 # DSH Host 插件入口（作用域隔离、14 个主秘书工具、三层有界上下文）
+├── index.js                 # DSH Host 插件入口（作用域隔离、13 个主秘书工具、三层有界上下文）
 ├── client.js                # 零依赖打包产物（由 npm run build 生成）
 ├── cordis.patch.yml         # DSH Bundle 配置补丁
 ├── icon.png                 # 插件图标
@@ -54,7 +54,7 @@ dsh-neige/
 │   ├── workers.js           # 持久宿主 Worker 管理器、scoped 交账工具、防跑飞熔断、原地换模
 │   ├── tools.js             # 主秘书工具集（仅专属秘书根会话可调用）
 │   ├── api.js               # 同源 HTTP/SSE API（/api/neige/*）
-│   └── client/              # 前端视图（api / styles / components / views / entry）
+│   └── client/              # 前端视图（api / styles / components / pixel-layout / pixel-renderer / pixel-world / views / entry）
 ├── test/
 │   ├── ledger.test.js       # 状态机、账本并发、清理与上下文预算单元测试
 │   └── runtime.test.js      # Mock-Host 集成测试（Worker、熔断、通知、换模、工具隔离）

@@ -1,147 +1,32 @@
 /**
- * 像素皇宫（御书房·首辅）/ 像素公司（总经办·秘书）实时伴随舞台 + 方案 A 原地原生会话内阁条：
- * 1. 纯客户端实时投影真实 snapshot.runs / tasks / stackOrder，零额外 Token；
- * 2. 7 种职责身份自动识别（现代岗位 × 古代官职），脚下高清两行名牌（职责徽章 + 任务标题），头顶实时动作气泡；
- * 3. 75/15/10 常用度比例：顶部薄中枢、动态伸缩汇报区（零待办自动收窄让位）、主角并发工位区、底边 10% 低频设施条；
- * 4. 三档自适应（收起 32px 胶囊 / 伴随 186px / 全景 300px）+ 自由拖拽调高，收起态停止 Canvas 绘制零开销。
+ * 像素殿 / 像素厅 React 壳与交互控制组件：
+ * - WorkerInlineStrip：像素殿浮窗内选中 Worker 后的 36px 极薄内阁状态条与详情折叠区
+ * - PixelWorldStage：单点镜头适配（消除切停靠方向/首帧缩放闪跳）、拖拽缩放与实体同步、
+ *   名牌渲染（紧凑档优先展示任务标题，清晰可辨），物理与画布绘制交由 pixel-renderer.js，
+ *   布局与稳定席位分配交由 pixel-layout.js。
  */
 
-NeigeClient.WORKER_ROLES = [
-  { key: 'frontend', mod: '前端开发', emp: '工部·营造郎', color: '#3b82f6', kw: ['前端', '页面', '样式', 'css', 'ui', '按钮', '布局', '侧栏', '图标', 'react', 'vue', '组件', '面板'] },
-  { key: 'design',   mod: 'UI 设计师', emp: '尚衣局·画师', color: '#a855f7', kw: ['设计', '视觉', '海报', '原型', '画', '配色', '美工', 'logo', '图标'] },
-  { key: 'arch',     mod: '架构师',   emp: '翰林院·学士', color: '#6366f1', kw: ['架构', '方案', '评审', '协议', '重构', '隔离', '权限', '拆分', '策略'] },
-  { key: 'qa',       mod: '测试运维', emp: '刑部·提刑官', color: '#10b981', kw: ['测试', '单测', '回归', '排查', 'bug', '报错', '部署', '运维', '热重载', '验收', '核验'] },
-  { key: 'research', mod: '调研分析', emp: '锦衣卫·探马', color: '#0ea5e9', kw: ['调研', '盘点', '竞品', '分析', '梳理', '对比', '查一下', '文档'] },
-  { key: 'biz',      mod: '商务运营', emp: '鸿胪寺·主簿', color: '#eab308', kw: ['报价', '合同', '供应商', '商务', '运营', '回访', '采购', '客户', '外包'] },
-  { key: 'backend',  mod: '后端开发', emp: '户部·度支郎', color: '#e07a5f', kw: ['后端', '接口', 'api', '数据库', '支付', '回调', '登录', '服务', '中转', '容灾', '构建'] },
-];
-
 /**
- * 根据任务规则名、标签、标题与描述自动识别职责身份（零额外 Token）。
- * @param {object|null} task 任务实体。
- * @param {object|null} run 最新执行记录。
- * @returns {{key:string,mod:string,emp:string,color:string}} 匹配的职责身份对象。
- */
-NeigeClient.detectWorkerRole = function detectWorkerRole(task, run) {
-  const hay = [
-    run?.requestedModel?.ruleName || '',
-    Array.isArray(task?.tags) ? task.tags.join(' ') : '',
-    task?.title || '',
-    task?.desc || '',
-  ].join(' ').toLowerCase();
-  for (const r of NeigeClient.WORKER_ROLES) {
-    if (r.kw.some((k) => hay.includes(k))) return r;
-  }
-  if (!task?.workspaceId && !task?.cwd && !run?.cwd) return NeigeClient.WORKER_ROLES[5];
-  return NeigeClient.WORKER_ROLES[6];
-};
-
-/**
- * 提取当前任务/Run 处于展示态的活跃像素演员列表（仅未归档且非已结案任务，结案后自动挥手退场）。
- * @param {object|null} snapshot 最新账本快照。
- * @returns {{actors:Array<object>,laterCount:number,externalCount:number,maxConcurrent:number}} 演员与低频设施计数。
- */
-NeigeClient.derivePixelActors = function derivePixelActors(snapshot) {
-  if (!snapshot) return { actors: [], laterCount: 0, externalCount: 0, maxConcurrent: 4 };
-  const tasks = snapshot.tasks || [];
-  const runs = snapshot.runs || [];
-  const latestRunByTask = new Map();
-  for (const r of runs) {
-    if (r.archived) continue;
-    const prev = latestRunByTask.get(r.taskId);
-    if (!prev || (r.attempt || 1) > (prev.attempt || 1)) latestRunByTask.set(r.taskId, r);
-  }
-
-  const stackTaskIds = new Set((snapshot.stackOrder || []).filter((ref) => ref.kind === 'task').map((ref) => ref.id));
-  const actors = [];
-  for (const t of tasks) {
-    if (t.archived || ['done', 'cancelled', 'promoted'].includes(t.status)) continue;
-    const run = latestRunByTask.get(t.id) || null;
-    const isWorking = t.status === 'running' || (run && ['running', 'paused'].includes(run.status) && !['waiting_decision', 'error', 'interrupted', 'review', 'candidate_acceptance'].includes(t.status));
-    const isReporting = ['error', 'interrupted', 'waiting_decision', 'review', 'candidate_acceptance'].includes(t.status)
-      || (run && ['error', 'interrupted'].includes(run.status))
-      || stackTaskIds.has(t.id);
-    if (!isWorking && !isReporting) continue;
-
-    let stageState = 'working';
-    if (t.status === 'error' || t.status === 'interrupted' || (run && ['error', 'interrupted'].includes(run.status))) {
-      stageState = 'error';
-    } else if (t.status === 'waiting_decision') {
-      stageState = 'waiting_decision';
-    } else if (t.status === 'review' || t.status === 'candidate_acceptance') {
-      stageState = 'review';
-    }
-
-    const role = NeigeClient.detectWorkerRole(t, run);
-    const proj = (snapshot.projects || []).find((p) => p.id === t.projectId);
-    const shortTitle = proj ? `${proj.short || proj.name}·${t.title}` : t.title;
-    const modelLabel = run?.observed || run?.bound || run?.requested || '';
-    const bubble = stageState === 'error'
-      ? (run?.errorDetail ? run.errorDetail.slice(0, 18) : '执行异常！')
-      : stageState === 'waiting_decision'
-        ? '请拍板定夺！'
-        : stageState === 'review'
-          ? (t.status === 'candidate_acceptance' ? '待补证据' : '完工待验收')
-          : (run?.stepNote ? String(run.stepNote).replace(/^调用工具：/, '🔧 ').slice(0, 18) : '执行中…');
-
-    actors.push({
-      key: run?.id || `task:${t.id}`,
-      runId: run?.id || null,
-      taskId: t.id,
-      sessionId: run?.sessionId || null,
-      simulated: Boolean(run?.simulated),
-      role,
-      title: t.title,
-      shortTitle,
-      stageState,
-      modelLabel: typeof modelLabel === 'string' ? modelLabel : '',
-      stepNote: bubble,
-      steps: Number(run?.steps) || 0,
-      ctxPct: Number(run?.contextPct) || 0,
-      subCount: Array.isArray(run?.subagents) ? run.subagents.length : 0,
-      fallbackChain: Array.isArray(run?.fallbackChain) ? run.fallbackChain : [],
-      triedRoutes: Array.isArray(run?._autoFallbackTried) ? run._autoFallbackTried : [],
-      task: t,
-      run,
-    });
-  }
-
-  // 汇报区按关注优先级排序：异常 > 待拍板 > 待验收；工位区按步数活跃度排布，最多展示 9 人保持画布清爽。
-  const reportW = (s) => (s === 'error' ? 0 : s === 'waiting_decision' ? 1 : 2);
-  actors.sort((a, b) => {
-    const aRep = a.stageState !== 'working';
-    const bRep = b.stageState !== 'working';
-    if (aRep !== bRep) return aRep ? -1 : 1;
-    if (aRep) return reportW(a.stageState) - reportW(b.stageState);
-    return (b.steps || 0) - (a.steps || 0);
-  });
-
-  const externalCount = tasks.filter((t) => !t.archived && t.status === 'waiting_external').length;
-  const maxConcurrent = snapshot?.settings?.workerPolicy?.maxConcurrent ?? 4;
-  return {
-    actors: actors.slice(0, 9),
-    laterCount: (snapshot.laterOrder || []).length,
-    externalCount,
-    maxConcurrent,
-  };
-};
-
-/**
- * 方案 A 专属：36px 极薄内阁状态条 + 可折叠扩展区（顺位容灾链 / 下级子代理 / 本轮验收证据）。
- * 平时扩展区收起，下方 95% 面积让给 DSH 原生 conversation.content。
+ * 选中 Worker 或其下级子代理后在浮窗顶部展示的内阁状态条与可折叠详情区。
+ * @param {object} props 组件属性：snapshot/actor/subagent/persona/ctx/onBackToSecretary/onBackToWorker/onSelectSubagent。
+ * @returns {React.ReactElement|null}
  */
 NeigeClient.WorkerInlineStrip = function WorkerInlineStrip({
   snapshot,
   actor,
+  subagent = null,
   persona,
   ctx,
   onBackToSecretary,
+  onBackToWorker,
+  onSelectSubagent,
 }) {
   const [extrasOpen, setExtrasOpen] = useState(false);
   const L = NeigeClient.copy(persona);
   const H = NeigeClient.helpers;
   if (!actor) return null;
 
+  // 1. 区分当前正在查看的是父 Worker 还是某个下级子代理，计算展示元数据与全屏会话目标。
   const { task, run, role } = actor;
   const roleName = persona === 'emperor' ? role.emp : role.mod;
   const chain = actor.fallbackChain || [];
@@ -150,41 +35,73 @@ NeigeClient.WorkerInlineStrip = function WorkerInlineStrip({
     ? `${run.boundModel.provider}/${run.boundModel.model}`
     : (run?.requestedModel?.provider && run?.requestedModel?.model ? `${run.requestedModel.provider}/${run.requestedModel.model}` : '');
   const activeChainIdx = chain.findIndex((r) => `${r.provider}/${r.model}` === curKey);
-  const subs = Array.isArray(run?.subagents) ? run.subagents : [];
+  const subs = Array.isArray(actor.allSubs) && actor.allSubs.length > 0
+    ? actor.allSubs
+    : (Array.isArray(actor.subs) && actor.subs.length > 0
+      ? actor.subs
+      : (Array.isArray(run?.subagents) ? run.subagents : []));
   const evList = (snapshot?.evidence || []).filter((e) => e.taskId === task?.id && (!run?.id || e.runId === run.id));
   const extrasCount = subs.length + evList.length;
+  const fmtSubStatus = NeigeClient.formatSubagentStatus || ((s) => s || '运行中');
+  const fullTarget = subagent
+    ? (NeigeClient.buildSubagentSessionTarget ? NeigeClient.buildSubagentSessionTarget(subagent, run) : null)
+    : (run?.sessionId && !run?.simulated ? run.sessionId : null);
+  const subTaskText = subagent
+    ? (subagent.taskText || subagent.label || subagent.prompt || '').replace(/\s+/g, ' ').trim()
+    : '';
 
   return h(React.Fragment, null,
     h('div', { className: 'ng-wk-strip' },
       h('div', { className: 'ng-wk-strip-left' },
-        h('button', {
-          type: 'button',
-          className: 'ng-btn primary sm',
-          onClick: onBackToSecretary,
-          title: `返回${L.secretary}主会话（快捷键 Esc）`,
-        }, `← 返回${L.secretary} (Esc)`),
-        h('span', { className: 'ng-pw-role-chip', style: { background: role.color } }, roleName),
-        h('strong', { className: 'ng-truncate', style: { fontSize: 12.5, maxWidth: 260 }, title: task?.title || '' }, task?.title || ''),
-        chain.length > 0
-          ? h('span', { className: 'ng-pw-relay-inline', title: chain.map((r, i) => `#${i + 1} ${r.provider}/${r.model}`).join(' → ') },
-            '⚡',
-            chain.map((r, i) => {
-              const isDown = activeChainIdx >= 0 && i < activeChainIdx;
-              const isOn = i === activeChainIdx || (activeChainIdx < 0 && i === 0);
-              return h('span', { key: `${r.provider}/${r.model}/${i}`, className: `ng-pw-rdot${isDown ? ' down' : isOn ? ' on' : ''}` }, `#${i + 1} ${r.provider}`);
-            }))
-          : h('span', { className: 'ng-metric-pill ng-mono' }, curModelText)),
+        subagent
+          ? h(React.Fragment, null,
+            h('button', {
+              type: 'button',
+              className: 'ng-btn primary sm',
+              onClick: onBackToWorker,
+              title: `返回上级 ${roleName} 对话（快捷键 Esc）`,
+            }, '← 上级 (Esc)'),
+            h('button', {
+              type: 'button',
+              className: 'ng-btn ghost sm',
+              onClick: onBackToSecretary,
+              title: `直接返回${L.secretary}主会话`,
+            }, L.secretary),
+            h('span', { className: 'ng-pw-role-chip is-sub' }, '子代理'),
+            h('strong', { className: 'ng-truncate', style: { fontSize: 12.5, maxWidth: 110 }, title: subagent.name || '' }, subagent.name || 'subagent'),
+            h('span', { className: 'ng-metric-pill' }, fmtSubStatus(subagent.status)),
+            subTaskText
+              ? h('span', { className: 'ng-muted ng-truncate', style: { maxWidth: 190, fontSize: 11.5 }, title: subTaskText }, subTaskText)
+              : null)
+          : h(React.Fragment, null,
+            h('button', {
+              type: 'button',
+              className: 'ng-btn primary sm',
+              onClick: onBackToSecretary,
+              title: `返回${L.secretary}主会话（快捷键 Esc）`,
+            }, `← 返回${L.secretary} (Esc)`),
+            h('span', { className: 'ng-pw-role-chip', style: { background: role.color } }, roleName),
+            h('strong', { className: 'ng-truncate', style: { fontSize: 12.5, maxWidth: 200 }, title: task?.title || '' }, task?.title || ''),
+            chain.length > 0
+              ? h('span', { className: 'ng-pw-relay-inline', title: chain.map((r, i) => `#${i + 1} ${r.provider}/${r.model}`).join(' → ') },
+                '⚡',
+                chain.map((r, i) => {
+                  const isDown = activeChainIdx >= 0 && i < activeChainIdx;
+                  const isOn = i === activeChainIdx || (activeChainIdx < 0 && i === 0);
+                  return h('span', { key: `${r.provider}/${r.model}/${i}`, className: `ng-pw-rdot${isDown ? ' down' : isOn ? ' on' : ''}` }, `#${i + 1} ${r.provider}`);
+                }))
+              : h('span', { className: 'ng-metric-pill ng-mono' }, curModelText))),
       h('div', { className: 'ng-wk-strip-right' },
         h('button', {
           type: 'button',
           className: 'ng-btn sm',
           onClick: () => setExtrasOpen((v) => !v),
-        }, `详情与证据${extrasCount > 0 ? ` (${extrasCount})` : ''} ${extrasOpen ? '▴' : '▾'}`),
-        run?.sessionId && !run?.simulated
+        }, `详情${extrasCount > 0 ? ` (${extrasCount})` : ''} ${extrasOpen ? '▴' : '▾'}`),
+        fullTarget
           ? h('button', {
             type: 'button',
             className: 'ng-btn ghost sm',
-            onClick: () => H.openNativeSession(ctx, run.sessionId),
+            onClick: () => H.openNativeSession(ctx, fullTarget),
           }, '全屏 ↗')
           : null)),
 
@@ -199,10 +116,21 @@ NeigeClient.WorkerInlineStrip = function WorkerInlineStrip({
       h('div', { className: 'ng-wk-exbox' },
         h('div', { className: 'ng-wk-exk' }, `下级子代理 (${subs.length})`),
         subs.length > 0
-          ? subs.map((s) => h('div', { key: s.id || s.name, style: { fontSize: 11.5 } },
-            h('strong', null, `${s.code || ''} ${s.name || 'subagent'}`),
-            ' · ',
-            h('span', { className: 'ng-muted' }, s.status || 'running')))
+          ? subs.map((s) => {
+            const sTask = (s.taskText || s.label || s.prompt || '').replace(/\s+/g, ' ').trim();
+            const isCurSub = Boolean(subagent && subagent.id === s.id);
+            return h('button', {
+              key: s.id || s.name,
+              type: 'button',
+              className: `ng-wk-subbtn${isCurSub ? ' active' : ''}`,
+              title: sTask ? `${s.name}：${sTask}` : (s.name || 'subagent'),
+              onClick: () => onSelectSubagent?.(s),
+            },
+              h('div', { className: 'ng-wk-subbtn-row' },
+                h('strong', { className: 'ng-truncate' }, s.name || 'subagent'),
+                h('span', { className: 'ng-muted', style: { flex: 'none' } }, fmtSubStatus(s.status))),
+              sTask ? h('div', { className: 'ng-wk-subbtn-task ng-truncate' }, sTask) : null);
+          })
           : h('div', { className: 'ng-muted' }, '当前未派生下级子代理')),
       h('div', { className: 'ng-wk-exbox' },
         h('div', { className: 'ng-wk-exk' }, `本轮验收证据 (${evList.length})`),
@@ -212,561 +140,987 @@ NeigeClient.WorkerInlineStrip = function WorkerInlineStrip({
 };
 
 /**
- * 对话页顶部三档自适应像素伴随舞台（收起胶囊 32px / 伴随 186px / 全景 300px + 拖拽调高）。
+ * 君臣/老板主视角·满屏 3/4 俯视真多帧像素大平层组件。
+ * @param {object} props 组件属性：snapshot/persona/prefs/onChangePrefs/selectedKey/onSelectMain/onSelectActor/onOpenSettings/onOpenCleanup。
+ * @returns {React.ReactElement}
  */
-NeigeClient.PixelWorldDock = function PixelWorldDock({
+NeigeClient.PixelWorldStage = function PixelWorldStage({
   snapshot,
   persona,
+  secretaryBusy = false,
+  prefs,
+  onChangePrefs,
   selectedKey,
+  selectedSubKey = null,
   onSelectMain,
   onSelectActor,
+  onSelectSubagent,
   onOpenSettings,
   onOpenCleanup,
 }) {
-  const MODE_KEY = 'neige:pixelDockMode:v1';
-  const HEIGHT_KEY = 'neige:pixelDockHeight:v1';
-  const [dockMode, setDockModeState] = useState(() => {
-    try {
-      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(MODE_KEY) : null;
-      return ['mini', 'companion', 'full'].includes(saved) ? saved : 'companion';
-    } catch { return 'companion'; }
-  });
-  const [customHeight, setCustomHeight] = useState(() => {
-    try {
-      const saved = Number(typeof localStorage !== 'undefined' ? localStorage.getItem(HEIGHT_KEY) : 0);
-      return Number.isFinite(saved) && saved >= 120 && saved <= 380 ? saved : null;
-    } catch { return null; }
-  });
-  const [dragging, setDragging] = useState(false);
-
+  const [styleOpen, setStyleOpen] = useState(false);
+  const [skinOpen, setSkinOpen] = useState(false);
+  const [hoveredTip, setHoveredTip] = useState(null);
+  const [toastMsg, setToastMsg] = useState('');
+  const [zoomPct, setZoomPct] = useState(100);
   const canvasRef = useRef(null);
   const hudRef = useRef(null);
-  const viewportRef = useRef(null);
-  const animStateRef = useRef({
-    tick: 0,
-    entities: new Map(), // key -> { x, y, tx, ty, leaving, glow, lastModel, actor }
-    couriers: [],
-    particles: [],
-    sec: { x: 284, y: 26, tx: 284, ty: 26, state: 'idle' },
-    relayFlash: 0,
-  });
-
-  const derived = useMemo(() => NeigeClient.derivePixelActors(snapshot), [snapshot]);
-  const latestRef = useRef({ derived, persona, selectedKey });
-  latestRef.current = { derived, persona, selectedKey };
-
-  const setDockMode = (mode) => {
-    setDockModeState(mode);
-    setCustomHeight(null);
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(MODE_KEY, mode);
-        localStorage.removeItem(HEIGHT_KEY);
-      }
-    } catch { /* 忽略 */ }
+  const toastTimerRef = useRef(null);
+  const showLocalToast = (msg) => {
+    setToastMsg(msg);
+    clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), 2000);
   };
 
-  // 将最新真实账本演员增量同步到物理位置表（新任务从底边窄门入场、换模触发快马、消失挥手退场）。
+  // 1. 加载主角色表（4×8）+ 扩展工种变体表（4×4）+ 秘书专属全动作表（4×3，支持换装）+ 猫专属全动作表（4×3）+ 家具/瓦片。
+  //    遵循「单角色单表原则」：秘书全部 12 帧与猫全部 12 帧各自同表一次绘制，杜绝动作切换时跨表变脸。
+  const assetVer = NeigeClient.PIXEL_ASSET_VER || 'v10';
+  const basePrefix = persona === 'emperor' ? 'emperor' : 'modern';
+  const activeSkin = NeigeClient.resolveSecretarySkin
+    ? NeigeClient.resolveSecretarySkin(prefs?.secretarySkin, persona)
+    : { id: 'default', label: persona === 'emperor' ? '默认首辅' : '默认秘书', file: `${basePrefix}-secretary-full.png` };
+  const charSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${basePrefix}-chars-anim.png?v=${assetVer}`);
+  const extraCharSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${basePrefix}-chars-extra.png?v=${assetVer}`);
+  const secFullSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${activeSkin.file}?v=${assetVer}`);
+  const catFullSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${basePrefix}-cat-full.png?v=${assetVer}`);
+  const propSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${basePrefix}-props.png?v=${assetVer}`);
+  const tileSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${basePrefix}-tiles.jpg?v=${assetVer}`);
+  const attention = snapshot?.secretary?.attention || null;
+
+  const derived = useMemo(() => NeigeClient.derivePixelActors(snapshot), [snapshot]);
+
+  // 2. 自由区尺寸（画布扣除对话浮窗后的真实可用宽高）与稳定席位联合计算大殿布局：
+  //    把 computeRequiredPods + buildAudienceFloorplan + allocateSeats 放在同一次计算里，
+  //    确保去红毯奏报的任务仍保留固定工位，彻底消灭动态缩表叠罗汉。
+  const [freeArea, setFreeArea] = useState({ w: 900, h: 800 });
+  const seatStateRef = useRef({ seatMap: new Map(), homePod: new Map() });
+  const layoutState = useMemo(() => {
+    const requiredPods = NeigeClient.computeRequiredPods(derived.actors, seatStateRef.current.homePod);
+    const floorPlan = NeigeClient.buildAudienceFloorplan(requiredPods, derived.maxConcurrent, freeArea.w, freeArea.h);
+    const alloc = NeigeClient.allocateSeats(
+      derived.actors,
+      floorPlan.pods.length,
+      floorPlan.reportSpots.length,
+      seatStateRef.current.seatMap,
+      seatStateRef.current.homePod,
+    );
+    seatStateRef.current = { seatMap: alloc.seatMap, homePod: alloc.homePod };
+    return { floor: floorPlan, alloc };
+  }, [derived.actors, derived.maxConcurrent, freeArea.w, freeArea.h]);
+  const { floor, alloc } = layoutState;
+
+  const simRef = useRef({
+    lastTime: 0,
+    elapsed: 0,
+    trauma: 0,
+    cam: { x: 0, y: 0, zoom: 1, tx: 0, ty: 0, tzoom: 1, initialized: false, userControlled: false },
+    drag: { active: false, moved: false, startX: 0, startY: 0, camStartX: 0, camStartY: 0 },
+    entities: new Map(),
+    sec: { x: 0, y: 0, waypoints: [], walkDist: 0, faceLeft: false, sx: 0, sy: 0, init: false, mode: 'idle', modeTimer: 0, idleTimer: 10, hop: 0, hopCooldown: 0, chatter: '', targetKey: null },
+    cat: { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, walkDist: 0, state: 'idle', stateTimer: 3.0, sleeping: false, hop: 0, faceLeft: false, sx: 0, sy: 0, init: false },
+    beams: [],
+    particles: [],
+    ambientTimer: 0,
+    hoveredPropId: null,
+    propRects: [],
+    subRects: new Map(),
+    podAnims: new Map(),
+    subAnims: new Map(),
+    seenPodCount: -1,
+    insets: { top: 0, right: 0, bottom: 0, left: 0 },
+    insetsDirty: true,
+    fitDirty: true,
+    hudMeasureDirty: true,
+    viewW: 960,
+    viewH: 640,
+  });
+
+  const latestRef = useRef({ derived, floor, persona, selectedKey, selectedSubKey, prefs, attention, secretaryBusy, charSheet, extraCharSheet, secFullSheet, catFullSheet, propSheet, tileSheet });
+  latestRef.current = { derived, floor, persona, selectedKey, selectedSubKey, prefs, attention, secretaryBusy, charSheet, extraCharSheet, secFullSheet, catFullSheet, propSheet, tileSheet };
+
+  // 3. 镜头与浮窗测量纯函数（单点在 rAF 中先测 insets 再算 fit，避免旧 insets 触发闪跳）。
+  const computeFitCamera = (f, vw, vh, ins) => {
+    const padX = 12;
+    const top = 0;
+    const bot = (ins?.bottom ?? 0) + 6;
+    const availW = Math.max(360, vw - (ins?.left ?? 0) - (ins?.right ?? 0) - padX * 2);
+    const availH = Math.max(240, vh - top - bot);
+    const hallH = Math.max(1, f.southY - f.wallTopY);
+    const fitZoom = Math.max(0.38, Math.min(1.65, Math.min(availW / f.worldW, availH / hallH)));
+    const centerScreenX = (ins?.left ?? 0) + padX + availW * 0.5;
+    const bottomScreenY = vh - bot;
+    return {
+      zoom: fitZoom,
+      x: f.worldW * 0.5 - (centerScreenX - vw * 0.5) / fitZoom,
+      y: f.southY - (bottomScreenY - vh * 0.5) / fitZoom,
+    };
+  };
+
+  const measureInsets = () => {
+    const canvas = canvasRef.current;
+    const base = { top: 0, right: 0, bottom: 0, left: 0 };
+    if (!canvas) return base;
+    const host = canvas.closest?.('.ng-stage') || canvas.parentElement;
+    const float = host?.querySelector?.('.ng-px-chat-float');
+    if (!float) return base;
+    const cr = canvas.getBoundingClientRect();
+    const fr = float.getBoundingClientRect();
+    if (fr.width < 8 || fr.height < 8) return base;
+    const overlapX = Math.min(fr.right, cr.right) - Math.max(fr.left, cr.left);
+    const overlapY = Math.min(fr.bottom, cr.bottom) - Math.max(fr.top, cr.top);
+    if (overlapX <= 0 || overlapY <= 0) return base;
+    const isBottom = float.classList.contains('dock-bottom');
+    const isSide = float.classList.contains('dock-side');
+    if (isBottom) return { ...base, bottom: Math.max(0, cr.bottom - fr.top) + 10 };
+    if (isSide) {
+      const safeRight = Math.min(Math.max(0, cr.right - fr.left), Math.round(cr.width * 0.45));
+      const safeLeft = Math.min(Math.max(0, fr.right - cr.left), Math.round(cr.width * 0.45));
+      if (fr.left - cr.left >= cr.right - fr.right) return { ...base, right: safeRight + 10 };
+      return { ...base, left: safeLeft + 10 };
+    }
+    if (fr.width / Math.max(1, cr.width) > 0.55 && fr.height / Math.max(1, cr.height) < 0.62) {
+      return { ...base, bottom: Math.max(0, cr.bottom - fr.top) + 10 };
+    }
+    return { ...base, right: Math.min(Math.max(0, cr.right - fr.left), Math.round(cr.width * 0.45)) + 10 };
+  };
+
+  const computeFreeArea = (vw, vh, ins) => {
+    const w = Math.max(360, vw - (ins?.left ?? 0) - (ins?.right ?? 0) - 24);
+    const h = Math.max(240, vh - (ins?.bottom ?? 0) - 6);
+    return { w: Math.round(w / 24) * 24, h: Math.round(h / 24) * 24 };
+  };
+
+  const clampCameraTarget = (st, f) => {
+    const z = st.cam.tzoom;
+    const ins = st.insets || { top: 0, right: 0, bottom: 0, left: 0 };
+    const padX = Math.max(90, (st.viewW * 0.25) / z);
+    const minX = -padX + st.viewW * 0.5 / z;
+    const maxX = f.worldW + padX - st.viewW * 0.5 / z;
+    const availW = Math.max(360, st.viewW - (ins.left || 0) - (ins.right || 0) - 24);
+    const centerScreenX = (ins.left || 0) + 12 + availW * 0.5;
+    const defaultCenterX = f.worldW * 0.5 - (centerScreenX - st.viewW * 0.5) / z;
+    st.cam.tx = minX <= maxX ? Math.max(minX, Math.min(maxX, st.cam.tx)) : defaultCenterX;
+
+    // 南侧硬贴底锚定（用户居下御览：缩小或拖拽时，御案底沿永不上漂、下面永不延展空地板，多余视野全部向上延展）。
+    const bot = (ins.bottom || 0) + 6;
+    const bottomScreenY = st.viewH - bot;
+    const southAnchorCamY = f.southY - (bottomScreenY - st.viewH * 0.5) / z;
+    const northAnchorCamY = f.wallTopY + (st.viewH * 0.5) / z;
+    if (northAnchorCamY <= southAnchorCamY) {
+      st.cam.ty = Math.max(northAnchorCamY, Math.min(southAnchorCamY, st.cam.ty));
+    } else {
+      st.cam.ty = southAnchorCamY;
+    }
+  };
+
+  const syncZoomPct = (z) => {
+    const pct = Math.round(z * 100);
+    if (simRef.current.lastZoomPct !== pct) {
+      simRef.current.lastZoomPct = pct;
+      setZoomPct(pct);
+    }
+  };
+
+  const resetCamera = () => {
+    const st = simRef.current;
+    st.cam.userControlled = false;
+    st.insetsDirty = true;
+    st.fitDirty = true;
+    const ins = measureInsets();
+    st.insets = ins;
+    const fa = computeFreeArea(st.viewW, st.viewH, ins);
+    if (fa.w !== st.freeW || fa.h !== st.freeH) {
+      st.freeW = fa.w;
+      st.freeH = fa.h;
+      setFreeArea(fa);
+    }
+    const fit = computeFitCamera(latestRef.current.floor, st.viewW, st.viewH, ins);
+    st.cam.tx = fit.x;
+    st.cam.ty = fit.y;
+    st.cam.tzoom = fit.zoom;
+    st.lastFitW = st.viewW;
+    st.lastFitH = st.viewH;
+    syncZoomPct(fit.zoom);
+  };
+
+  const focusActorOnCamera = (key) => {
+    const st = simRef.current;
+    const ent = key ? st.entities.get(key) : st.sec;
+    if (!ent) return;
+    const targetZoom = Math.max(st.cam.tzoom, 1.0);
+    const ins = st.insets || { top: 0, right: 0, bottom: 0, left: 0 };
+    const availW = Math.max(320, st.viewW - ins.left - ins.right);
+    const availH = Math.max(220, st.viewH - 48 - ins.bottom);
+    const centerScreenX = ins.left + availW * 0.5;
+    const centerScreenY = 48 + availH * 0.5;
+    st.cam.tx = ent.x - (centerScreenX - st.viewW * 0.5) / targetZoom;
+    st.cam.ty = ent.y - (centerScreenY - st.viewH * 0.5) / targetZoom;
+    st.cam.tzoom = targetZoom;
+    st.cam.userControlled = true;
+    clampCameraTarget(st, latestRef.current.floor);
+    syncZoomPct(targetZoom);
+  };
+
+  // 布局、浮窗方向或框体变化时仅打脏标记，交由下一帧 rAF 先量真实 insets 再统一算镜头（杜绝旧 insets 导致的缩放闪跳）。
   useEffect(() => {
-    const st = animStateRef.current;
+    const st = simRef.current;
+    st.insetsDirty = true;
+    st.fitDirty = true;
+  }, [prefs?.dock, prefs?.frame, floor.worldW, floor.wallTopY, floor.southY]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return undefined;
+    const host = canvas.closest?.('.ng-stage') || canvas.parentElement;
+    const float = host?.querySelector?.('.ng-px-chat-float') || null;
+    const mark = () => {
+      simRef.current.insetsDirty = true;
+      simRef.current.fitDirty = true;
+    };
+    const ro = new ResizeObserver(mark);
+    ro.observe(canvas);
+    if (float) ro.observe(float);
+    window.addEventListener('resize', mark);
+    return () => { ro.disconnect(); window.removeEventListener('resize', mark); };
+  }, [prefs?.dock]);
+
+  // 4. 同步账本演员到上方工位 Pod 与下方御前汇报毯。
+  useEffect(() => {
+    const st = simRef.current;
     const { actors } = derived;
     const liveKeys = new Set(actors.map((a) => a.key));
+    const isInitial = st.entities.size === 0 && st.elapsed < 0.4;
+    // 首屏自由区初测落定或窗口缩放导致列数/大殿宽度变更时，直接将已就座人物贴合新工位坐标，避免全员横穿大厅重走。
+    const layoutReshaped = (st.lastColsPerRow !== undefined && (st.lastColsPerRow !== floor.colsPerRow || st.lastWorldW !== floor.worldW))
+      || st.elapsed < 0.6;
+    st.lastColsPerRow = floor.colsPerRow;
+    st.lastWorldW = floor.worldW;
+    st.hudMeasureDirty = true;
 
-    // 1. 计算汇报区与工位区动态布局坐标（75/15/10 比例，零待办汇报区自动收窄让位）。
-    const reporters = actors.filter((a) => a.stageState !== 'working');
-    const workers = actors.filter((a) => a.stageState === 'working');
-    const hasRep = reporters.length > 0 || Boolean(snapshot?.p0Banner);
-    const repStart = 34;
-    const repEnd = hasRep ? 90 : 48;
-    const workStart = hasRep ? 94 : 52;
-    const workEnd = 190;
+    if (!st.sec.init) {
+      st.sec.x = floor.secHome.x;
+      st.sec.y = floor.secHome.y;
+      st.sec.init = true;
+    } else if (layoutReshaped) {
+      st.sec.x = floor.secHome.x;
+      st.sec.y = floor.secHome.y;
+      st.sec.waypoints = [];
+    }
+    if (!st.cat.init || layoutReshaped) {
+      st.cat.x = floor.catHome.x;
+      st.cat.y = floor.catHome.y;
+      st.cat.tx = floor.catHome.x;
+      st.cat.ty = floor.catHome.y;
+      st.cat.init = true;
+    }
 
-    const targetPos = new Map();
-    reporters.forEach((a, i) => {
-      const sp = Math.min(118, 430 / Math.max(1, reporters.length));
-      targetPos.set(a.key, {
-        tx: 260 - ((reporters.length - 1) * sp) / 2 + i * sp,
-        ty: (repStart + repEnd) / 2 + 4,
-      });
-    });
-    const cols = workers.length <= 3 ? Math.max(1, workers.length) : 3;
-    const rows = workers.length <= 3 ? 1 : 2;
-    const workH = workEnd - workStart;
-    workers.forEach((a, i) => {
-      const r = Math.floor(i / cols);
-      const cIdx = i % cols;
-      const rowCount = r === rows - 1 ? workers.length - r * cols : cols;
-      const sp = Math.min(155, 440 / Math.max(1, rowCount));
-      targetPos.set(a.key, {
-        tx: 260 - ((rowCount - 1) * sp) / 2 + cIdx * sp,
-        ty: rows === 1 ? workStart + workH * 0.54 : workStart + workH * (r === 0 ? 0.30 : 0.76),
-      });
-    });
+    const buildCorridorWaypoints = (fx, fy, tx, ty, aisleY) => {
+      if (Math.hypot(tx - fx, ty - fy) < 16) return [[tx, ty]];
+      const midY = aisleY ?? floor.laneY;
+      return [[fx, midY], [tx, midY], [tx, ty]];
+    };
 
-    // 2. 更新或新生成实体；模型变化时从底边机房/驿站派出快马/电光。
-    const isInitialMount = st.entities.size === 0 && st.tick < 10;
-    for (const a of actors) {
-      const pos = targetPos.get(a.key) || { tx: 260, ty: 128 };
+    const upsertEntity = (a, tx, ty, aisleY, podIdx, slotKind, slot) => {
       const existing = st.entities.get(a.key);
+      const isEmpPersona = persona === 'emperor';
       if (!existing) {
+        const sx = isInitial ? tx : floor.doorPos.x;
+        const sy = isInitial ? ty : floor.doorPos.y;
         st.entities.set(a.key, {
-          x: isInitialMount ? pos.tx : 42,
-          y: isInitialMount ? pos.ty : 196,
-          tx: pos.tx,
-          ty: pos.ty,
+          x: sx,
+          y: sy,
+          waypoints: isInitial ? [] : buildCorridorWaypoints(sx, sy, tx, ty, aisleY),
+          walkDist: 0,
           leaving: false,
-          glow: 0,
+          faceLeft: false,
+          glow: isInitial ? 0 : 0.9,
+          spawnFade: isInitial ? 1 : 0,
+          waitGate: isInitial ? 0 : 0.35,
+          phase: Math.random() * 6.28,
+          // 在 Worker 首次入场时锁死外观变体（sheet + row + base 兜底行），避免后续快照刷新或状态/动作切换时中途变脸。
+          lockedSprite: {
+            sheet: a.spriteSheet === 'extra' ? 'extra' : 'base',
+            row: a.spriteRow ?? a.role?.spriteIdx ?? 2,
+            fallbackBaseRow: a.fallbackBaseRow ?? a.role?.spriteIdx ?? 2,
+          },
           lastModel: a.modelLabel,
+          lastStageState: a.stageState,
           actor: a,
+          podIdx,
+          slotKind,
+          slot,
+          sx: 0,
+          sy: 0,
         });
-        if (!isInitialMount) {
-          st.sec.state = 'greet';
-          st.sec.tx = Math.max(66, pos.tx - 16);
-          st.sec.ty = Math.max(46, pos.ty - 6);
+        if (!isInitial) {
+          // 1. Worker 入场传送星尘效果
+          for (let i = 0; i < 10; i++) {
+            const ang = (Math.PI * 2 * i) / 10;
+            st.particles.push({
+              kind: 'spark',
+              x: sx + Math.cos(ang) * 16,
+              y: sy - 28,
+              vx: Math.cos(ang) * 52,
+              vy: Math.sin(ang) * 24 - 32,
+              life: 0.6, maxLife: 0.6,
+              color: isEmpPersona ? '#f2b45a' : '#4cc2ff',
+            });
+          }
+          // 2. 秘书直接前往目标工位前迎候（不再绕远路追大门），到位后伸手引导入座再交代要点
+          if (st.sec.mode !== 'attention') {
+            st.sec.mode = 'escort';
+            st.sec.modeTimer = 6.0;
+            st.sec.targetKey = a.key;
+            st.sec.chatter = isEmpPersona ? '工位已备，请大人入座' : '工位备好了，这边请';
+            const escortX = Math.min(floor.worldW - 60, tx + 66);
+            const escortY = (aisleY ?? floor.laneY) - 6;
+            const curDist = Math.hypot(st.sec.x - escortX, st.sec.y - escortY);
+            if (curDist <= 14) {
+              st.sec.waypoints = [];
+            } else if (Math.abs(st.sec.y - escortY) < 40) {
+              st.sec.waypoints = [[escortX, escortY]];
+            } else {
+              const transitY = Math.abs(st.sec.y - floor.laneY) < Math.abs(st.sec.y - escortY) ? floor.laneY : escortY;
+              st.sec.waypoints = [
+                [st.sec.x, transitY],
+                [escortX, transitY],
+                [escortX, escortY],
+              ];
+            }
+          }
+          if (slotKind === 'pod' && podIdx >= 0) {
+            st.podAnims.set(podIdx, { p: 0, burstDone: false });
+          }
         }
       } else {
         if (existing.lastModel && a.modelLabel && existing.lastModel !== a.modelLabel) {
-          st.relayFlash = 90;
-          st.couriers.push({ x: 250, y: 204, key: a.key, label: persona === 'emperor' ? '🐎 换驿顶上' : '⚡ 切流顶上' });
+          st.beams.push({ x: floor.relayX || (floor.worldW - 150), y: floor.wallBottomY + 10, key: a.key });
         }
-        existing.tx = pos.tx;
-        existing.ty = pos.ty;
+        const prevStage = existing.lastStageState || existing.actor?.stageState;
+        const enteredReport = prevStage === 'working' && a.stageState !== 'working';
+        const lastWp = existing.waypoints.length > 0 ? existing.waypoints[existing.waypoints.length - 1] : [existing.x, existing.y];
+        if (Math.hypot(lastWp[0] - tx, lastWp[1] - ty) > 12) {
+          if (layoutReshaped && existing.slotKind === slotKind && existing.slot === slot) {
+            existing.x = tx;
+            existing.y = ty;
+            existing.waypoints = [];
+          } else {
+            existing.waypoints = buildCorridorWaypoints(existing.x, existing.y, tx, ty, aisleY);
+          }
+        }
+        // 3. 当 Worker 从干活切入汇报（review/waiting_decision/error），秘书主动迎上去先沟通再引荐给用户！
+        if (enteredReport && slotKind === 'report' && st.sec.mode !== 'attention') {
+          st.sec.mode = 'meet_report';
+          st.sec.modeTimer = 2.6;
+          st.sec.targetKey = a.key;
+          st.sec.chatter = isEmpPersona ? '容臣先核对奏报详情' : '先跟我同步一下进度';
+          const sideOff = tx > floor.centerX ? -66 : 66;
+          const meetX = Math.max(60, Math.min(floor.worldW - 60, tx + sideOff));
+          const meetY = ty + 4;
+          st.sec.waypoints = [[meetX, meetY]];
+        }
         existing.leaving = false;
         existing.lastModel = a.modelLabel;
+        existing.lastStageState = a.stageState;
         existing.actor = a;
+        existing.podIdx = podIdx;
+        existing.slotKind = slotKind;
+        existing.slot = slot;
+      }
+
+      const subList = Array.isArray(a.subs) ? a.subs : [];
+      const liveSubKeys = new Set();
+      subList.forEach((sub) => {
+        const sk = `${a.key}:${sub.id}`;
+        liveSubKeys.add(sk);
+        if (!st.subAnims.has(sk)) {
+          st.subAnims.set(sk, { p: isInitial ? 1 : 0, burstDone: isInitial });
+        }
+      });
+      for (const sk of [...st.subAnims.keys()]) {
+        if (sk.startsWith(`${a.key}:`) && !liveSubKeys.has(sk)) {
+          st.subAnims.delete(sk);
+        }
+      }
+    };
+
+    if (st.seenPodCount < 0) {
+      for (const p of floor.pods) st.podAnims.set(p.idx, { p: 1, burstDone: true });
+    } else {
+      for (const p of floor.pods) {
+        if (!st.podAnims.has(p.idx)) st.podAnims.set(p.idx, { p: 0, burstDone: false });
+      }
+      for (const idx of [...st.podAnims.keys()]) {
+        if (idx >= floor.pods.length) st.podAnims.delete(idx);
       }
     }
+    st.seenPodCount = floor.pods.length;
 
-    // 3. 已结案/移除的实体走向底边窄门挥手退场并撒花。
+    alloc.assignments.forEach((as) => {
+      const a = actors[as.index];
+      if (!a) return;
+      if (as.kind === 'report') {
+        const spot = floor.reportSpots[as.slot];
+        if (spot) upsertEntity(a, spot.x, spot.y, floor.laneY, -1, 'report', as.slot);
+        return;
+      }
+      const pod = floor.pods[as.slot];
+      if (pod) upsertEntity(a, pod.x, pod.seatY, pod.aisleY, pod.idx, 'pod', as.slot);
+    });
+
     for (const [k, ent] of st.entities.entries()) {
       if (!liveKeys.has(k) && !ent.leaving) {
         ent.leaving = true;
-        ent.tx = 42;
-        ent.ty = 198;
-        for (let i = 0; i < 10; i++) {
-          const ang = (Math.PI * 2 * i) / 10;
-          st.particles.push({ x: ent.x, y: ent.y - 8, vx: Math.cos(ang) * 1.1, vy: Math.sin(ang) * 1.1 - 0.5, life: 28, color: '#eab95c' });
+        ent.waypoints = buildCorridorWaypoints(ent.x, ent.y, floor.doorPos.x, floor.doorPos.y, floor.laneY);
+        for (let i = 0; i < 14; i++) {
+          const ang = (Math.PI * 2 * i) / 14;
+          st.particles.push({ kind: 'spark', x: ent.x, y: ent.y - 42, vx: Math.cos(ang) * 95, vy: Math.sin(ang) * 95 - 45, life: 0.85, maxLife: 0.85, color: '#f2b45a' });
         }
       }
     }
-  }, [derived, snapshot?.p0Banner, persona]);
+  }, [derived, floor, alloc]);
 
-  // 仅在非收起模式运行轻量化 60fps Canvas 动画（收起时完全停绘，零 CPU 开销）。
+  // 5. 60fps 动画主循环（单点测量 insets + 拟合镜头 + 委托 renderPixelWorldFrame 绘制）。
   useEffect(() => {
-    if (dockMode === 'mini') return undefined;
     let rafId = 0;
-    const mv = (ent, spd) => {
-      const dx = ent.tx - ent.x;
-      const dy = ent.ty - ent.y;
-      const d = Math.hypot(dx, dy);
-      if (d <= spd) { ent.x = ent.tx; ent.y = ent.ty; return true; }
-      ent.x += (dx / d) * spd;
-      ent.y += (dy / d) * spd;
-      return false;
-    };
-
-    const drawPerson = (c, x, y, o, isEmp, t) => {
-      const px = (pxX, pxY, w, hh, col) => { c.fillStyle = col; c.fillRect(Math.round(pxX), Math.round(pxY), Math.round(w), Math.round(hh)); };
-      const step = o.moving ? (Math.floor(t / 6) % 2) : 0;
-      const work = o.state === 'working' ? (Math.floor(t / 10) % 2) : 0;
-      const shake = o.state === 'error' ? ((Math.floor(t / 3) % 2) * 2 - 1) : 0;
-      const rx = Math.round(x + shake);
-      const ry = Math.round(y - step);
-
-      if (o.selected) {
-        c.strokeStyle = isEmp ? '#eab95c' : '#38bdf8';
-        c.lineWidth = 1.5;
-        c.strokeRect(rx - 9, ry - 18, 18, 22);
-      }
-      if (o.glow > 0) {
-        c.fillStyle = 'rgba(86, 182, 230, 0.3)';
-        c.fillRect(rx - 11, ry - 20, 22, 24);
-      }
-      c.fillStyle = 'rgba(0,0,0,0.35)';
-      c.fillRect(rx - 5, y + 2, 10, 2.5);
-      px(rx - 3.5, ry + 1, 2.5, 2.5, '#171311');
-      px(rx + 1, ry + 1, 2.5, 2.5, '#171311');
-
-      const by = ry - 7;
-      px(rx - 4.5, by, 9, 8, o.color);
-      px(rx - 1, by + 1.5, 2, 4.5, isEmp ? '#f2c96b' : '#e2e8f0');
-      px(rx - 6.5, by + 1 + work, 2, 4.5, o.color);
-      px(rx + 4.5, by + 1 - work, 2, 4.5, o.color);
-
-      const hy = by - 8;
-      px(rx - 4.5, hy, 9, 8, '#f7d6b5');
-      if (o.state === 'error') {
-        px(rx - 2.5, hy + 3, 2, 2, '#ef5b5b');
-        px(rx + 0.8, hy + 3, 2, 2, '#ef5b5b');
-      } else {
-        px(rx - 2.5, hy + 3.5, 1.6, 1.6, '#1a1816');
-        px(rx + 1, hy + 3.5, 1.6, 1.6, '#1a1816');
-        px(rx - 3.5, hy + 5.5, 1.3, 1.3, '#f39b92');
-        px(rx + 2.2, hy + 5.5, 1.3, 1.3, '#f39b92');
-      }
-
-      if (isEmp) {
-        if (o.roleKey === 'boss') { px(rx - 5.5, hy - 3, 11, 3, '#e6b85c'); px(rx - 1.5, hy - 5, 3, 2.5, '#ef5b5b'); }
-        else if (o.roleKey === 'sec') { px(rx - 4.5, hy - 2.5, 9, 3, '#b83227'); px(rx - 8, hy - 1, 16, 1.8, '#e6b85c'); }
-        else { px(rx - 4.5, hy - 2.5, 9, 3, '#1f1b18'); px(rx - 7.5, hy - 1, 15, 1.6, '#1f1b18'); }
-      } else {
-        px(rx - 4.5, hy - 2, 9, 2.5, o.roleKey === 'design' ? '#c084fc' : o.roleKey === 'sec' ? '#60a5fa' : '#334155');
-      }
-
-      if (o.state === 'error') {
-        const sy = (t % 14) * 0.35;
-        px(rx - 2, hy - 7 - sy, 4, 3, 'rgba(239,91,91,0.9)');
-      } else if (o.state === 'waiting_decision') {
-        const b = Math.floor(t / 12) % 2;
-        px(rx - 1, hy - 10 - b, 2.5, 5, '#fbbf24');
-        px(rx - 1, hy - 4 - b, 2.5, 2, '#fbbf24');
-      }
-
-      if (o.subs > 0 && o.state === 'working') {
-        for (let si = 0; si < Math.min(2, o.subs); si++) {
-          const sx = rx + (si === 0 ? 13 : -13);
-          const sy = y - (Math.floor(t / 11 + si) % 2);
-          px(sx - 2.5, sy - 4, 5, 4.5, '#56b6e6');
-          px(sx - 2.5, sy - 8, 5, 4, '#f7d6b5');
-          px(sx - 1.5, sy - 6.5, 1, 1, '#111');
-          px(sx + 0.5, sy - 6.5, 1, 1, '#111');
-        }
-      }
-    };
-
-    const frame = () => {
+    const frame = (ts) => {
       const canvas = canvasRef.current;
+      const st = simRef.current;
+      const dt = st.lastTime ? Math.min(0.05, (ts - st.lastTime) / 1000) : 0.016;
+      st.lastTime = ts;
+      st.elapsed += dt;
+      if (st.trauma > 0) st.trauma = Math.max(0, st.trauma - 1.4 * dt);
+
       if (canvas && !document.hidden) {
-        const c = canvas.getContext('2d');
-        if (c) {
-          c.imageSmoothingEnabled = false;
-          const st = animStateRef.current;
-          st.tick += 1;
-          if (st.relayFlash > 0) st.relayFlash -= 1;
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const vw = Math.max(320, Math.round(rect.width));
+        const vh = Math.max(240, Math.round(rect.height));
+        st.viewW = vw;
+        st.viewH = vh;
+        if (canvas.width !== Math.round(vw * dpr) || canvas.height !== Math.round(vh * dpr)) {
+          canvas.width = Math.round(vw * dpr);
+          canvas.height = Math.round(vh * dpr);
+        }
 
-          const { derived: curDerived, persona: curPersona, selectedKey: curSel } = latestRef.current;
-          const isEmp = curPersona === 'emperor';
-          const px = (x, y, w, hh, col) => { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(hh)); };
+        const latest = latestRef.current;
+        const f = latest.floor;
+        st.frameNo = (st.frameNo || 0) + 1;
+        const viewChanged = vw !== st.lastFitW || vh !== st.lastFitH;
+        let insChanged = false;
+        if (st.frameNo % 12 === 1 || st.insetsDirty || st.fitDirty || viewChanged) {
+          st.insetsDirty = false;
+          const next = measureInsets();
+          const prev = st.insets;
+          insChanged = Math.abs(next.top - prev.top) + Math.abs(next.right - prev.right) + Math.abs(next.bottom - prev.bottom) + Math.abs(next.left - prev.left) > 2;
+          if (insChanged) st.insets = next;
 
-          // 物理推进：秘书迎新 / 快马顶上 / 退场销毁 / 粒子
-          if (st.sec.state === 'greet') {
-            if (mv(st.sec, 2.2)) { st.sec.state = 'return'; st.sec.tx = 284; st.sec.ty = 26; }
-          } else if (st.sec.state === 'return') {
-            if (mv(st.sec, 2.0)) st.sec.state = 'idle';
-          }
-          for (let i = st.couriers.length - 1; i >= 0; i--) {
-            const cr = st.couriers[i];
-            const ent = st.entities.get(cr.key);
-            if (!ent) { st.couriers.splice(i, 1); continue; }
-            const dx = ent.x - cr.x;
-            const dy = ent.y - cr.y;
-            const d = Math.hypot(dx, dy);
-            if (d <= 3.5) { ent.glow = 70; st.couriers.splice(i, 1); }
-            else { cr.x += (dx / d) * 3.4; cr.y += (dy / d) * 3.4; }
-          }
-          for (const [k, ent] of st.entities.entries()) {
-            if (ent.glow > 0) ent.glow -= 1;
-            const arrived = mv(ent, ent.leaving ? 2.0 : 1.6);
-            if (ent.leaving && arrived) st.entities.delete(k);
-          }
-          for (let i = st.particles.length - 1; i >= 0; i--) {
-            const p = st.particles[i];
-            p.x += p.vx; p.y += p.vy; p.vy += 0.04; p.life -= 1;
-            if (p.life <= 0) st.particles.splice(i, 1);
+          const fa = computeFreeArea(vw, vh, st.insets);
+          if (fa.w !== st.freeW || fa.h !== st.freeH) {
+            st.freeW = fa.w;
+            st.freeH = fa.h;
+            st.fitDirty = true;
+            setFreeArea(fa);
           }
 
-          // 计算动态区域
-          const liveList = [...st.entities.values()];
-          const reps = liveList.filter((e) => !e.leaving && e.actor.stageState !== 'working');
-          const hasRep = reps.length > 0;
-          const topEnd = 34;
-          const repStart = 34;
-          const repEnd = hasRep ? 90 : 48;
-          const workStart = hasRep ? 94 : 52;
-          const bottomStart = 194;
-
-          // 绘制背景与 75/15/10 空间
-          px(0, 0, 520, 220, isEmp ? '#251e18' : '#111824');
-          for (let y = topEnd; y < bottomStart; y += 16) {
-            for (let x = 0; x < 520; x += 20) {
-              px(x + ((y / 16) % 2) * 10, y, 19, 15, isEmp ? '#2b231c' : '#151e2d');
+          if (!st.cam.userControlled && (insChanged || viewChanged || st.fitDirty || !st.cam.initialized)) {
+            const fit = computeFitCamera(f, vw, vh, st.insets);
+            st.cam.tx = fit.x;
+            st.cam.ty = fit.y;
+            st.cam.tzoom = fit.zoom;
+            if (!st.cam.initialized) {
+              st.cam.x = fit.x;
+              st.cam.y = fit.y;
+              st.cam.zoom = fit.zoom;
+              st.cam.initialized = true;
             }
-          }
-          // 1. 顶部 15% 中枢窄带
-          px(0, 0, 520, topEnd, isEmp ? '#4f1b17' : '#0f1726');
-          px(0, topEnd - 2, 520, 2, isEmp ? '#d9a441' : '#38bdf8');
-          if (isEmp) {
-            for (let x = 6; x < 514; x += 14) px(x, 0, 10, 4, '#e6b85c');
-            px(208, 11, 64, 16, '#6e281d');
-            px(210, 12, 60, 3, '#e6b85c');
-          } else {
-            px(206, 11, 68, 16, '#1e293b');
-            px(228, 14, 22, 6, '#38bdf8');
-          }
-          // 2. 动态汇报区
-          if (hasRep) {
-            px(10, repStart + 2, 500, repEnd - repStart - 4, isEmp ? 'rgba(184,53,42,0.22)' : 'rgba(59,130,246,0.14)');
-            c.strokeStyle = isEmp ? 'rgba(234,185,92,0.42)' : 'rgba(56,189,248,0.42)';
-            c.lineWidth = 1;
-            c.strokeRect(10.5, repStart + 2.5, 499, repEnd - repStart - 5);
-          } else {
-            px(10, repStart + 3, 500, repEnd - repStart - 6, 'rgba(255,255,255,0.025)');
-          }
-          // 3. 主工位区桌子
-          const deskWorkers = liveList.filter((e) => !e.leaving && e.actor.stageState === 'working');
-          if (deskWorkers.length === 0) {
-            [130, 260, 390].forEach((dx) => {
-              c.strokeStyle = 'rgba(255,255,255,0.08)';
-              c.strokeRect(dx - 24.5, workStart + 32.5, 49, 18);
-            });
-          } else {
-            deskWorkers.forEach((ent) => {
-              const dx = ent.tx;
-              const dy = ent.ty - 11;
-              px(dx - 24, dy - 7, 48, 16, isEmp ? '#5a3621' : '#263244');
-              px(dx - 22, dy - 5, 44, 12, isEmp ? '#78482d' : '#334155');
-              if (!isEmp) {
-                px(dx - 9, dy - 4, 18, 8, '#0f172a');
-                px(dx - 8, dy - 3, 16, 6, ent.actor.role.color);
-                px(dx - 6, dy - 1 + (Math.floor(st.tick / 9) % 2), 9, 1.5, '#fff');
-              } else {
-                px(dx - 11, dy - 3, 13, 7, '#f5e8cc');
-                px(dx + 6, dy - 2, 5, 5, ent.actor.role.color);
-              }
-            });
-          }
-          // 4. 底边 10% 低频设施带
-          px(0, bottomStart, 520, 26, isEmp ? '#1b1511' : '#0c121c');
-          px(0, bottomStart, 520, 1, isEmp ? 'rgba(234,185,92,0.22)' : 'rgba(56,189,248,0.2)');
-          const doorActive = liveList.some((e) => e.leaving || Math.hypot(e.tx - e.x, e.ty - e.y) > 8);
-          px(28, bottomStart + 2, 26, 22, doorActive ? '#1e3a2f' : '#221c18');
-          px(30, bottomStart + 4, 22, 18, doorActive ? '#47b881' : '#3a3029');
-          if (st.relayFlash > 0) px(175, bottomStart + 2, 165, 22, 'rgba(86,182,230,0.22)');
-
-          // 5. 人物绘制
-          drawPerson(c, 236, 26, { roleKey: 'boss', color: isEmp ? '#d9a441' : '#475569', moving: false, state: 'idle' }, isEmp, st.tick);
-          drawPerson(c, st.sec.x, st.sec.y, {
-            roleKey: 'sec', color: isEmp ? '#b83227' : '#2563eb',
-            moving: st.sec.state !== 'idle', state: 'idle', selected: !curSel,
-          }, isEmp, st.tick);
-
-          liveList.sort((a, b) => a.y - b.y).forEach((ent) => {
-            const moving = Math.hypot(ent.tx - ent.x, ent.ty - ent.y) > 1.2;
-            drawPerson(c, ent.x, ent.y, {
-              roleKey: ent.actor.role.key,
-              color: ent.actor.role.color,
-              moving,
-              state: ent.leaving ? 'idle' : ent.actor.stageState,
-              selected: curSel === ent.actor.key,
-              subs: ent.actor.subCount,
-              glow: ent.glow,
-            }, isEmp, st.tick);
-          });
-
-          st.couriers.forEach((cr) => {
-            px(cr.x - 5, cr.y - 4, 10, 6, isEmp ? '#c97a3d' : '#38bdf8');
-            px(cr.x - 2, cr.y - 8, 5, 4, '#ffe082');
-          });
-          st.particles.forEach((p) => {
-            c.globalAlpha = Math.max(0, p.life / 30);
-            px(p.x, p.y, 2.5, 2.5, p.color);
-          });
-          c.globalAlpha = 1;
-
-          // 同步 DOM 名牌和气泡坐标（仅移动已有 DOM 节点，轻量不重建）
-          const hud = hudRef.current;
-          if (hud) {
-            const secEl = hud.querySelector('[data-pw="sec"]');
-            if (secEl) {
-              secEl.style.left = `${(st.sec.x / 520) * 100}%`;
-              secEl.style.top = `${((st.sec.y + 3) / 220) * 100}%`;
-            }
-            for (const a of curDerived.actors) {
-              const ent = st.entities.get(a.key);
-              if (!ent) continue;
-              const node = hud.querySelector(`[data-pw-actor="${CSS.escape(a.key)}"]`);
-              if (node) {
-                node.style.left = `${(ent.x / 520) * 100}%`;
-                node.style.top = `${((ent.y + 3) / 220) * 100}%`;
-              }
-              const bub = hud.querySelector(`[data-pw-bub="${CSS.escape(a.key)}"]`);
-              if (bub) {
-                bub.style.left = `${(ent.x / 520) * 100}%`;
-                bub.style.top = `${((ent.y - 21) / 220) * 100}%`;
-              }
-            }
+            st.fitDirty = false;
+            st.lastFitW = vw;
+            st.lastFitH = vh;
+            syncZoomPct(fit.zoom);
           }
         }
+
+        const smoothT = st.drag.active ? 1 : (1 - Math.exp(-9 * dt));
+        st.cam.x += (st.cam.tx - st.cam.x) * smoothT;
+        st.cam.y += (st.cam.ty - st.cam.y) * smoothT;
+        st.cam.zoom += (st.cam.tzoom - st.cam.zoom) * smoothT;
+
+        const shakeAmp = st.trauma * st.trauma * 7;
+        const shakeX = shakeAmp > 0.05 ? shakeAmp * Math.sin(st.elapsed * 42) : 0;
+        const shakeY = shakeAmp > 0.05 ? shakeAmp * Math.cos(st.elapsed * 53) : 0;
+
+        NeigeClient.renderPixelWorldFrame({
+          canvas,
+          hud: hudRef.current,
+          st,
+          latest,
+          dt,
+          vw,
+          vh,
+          dpr,
+          shakeX,
+          shakeY,
+        });
       }
       rafId = requestAnimationFrame(frame);
     };
     rafId = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(rafId);
-  }, [dockMode]);
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(toastTimerRef.current);
+      // 组件卸载时彻底清空手动插入的 .ng-iso-subtag 缓存节点。
+      const actorsCache = simRef.current?.hudNodes?.actors;
+      if (actorsCache) {
+        for (const pair of actorsCache.values()) {
+          if (pair?.subs) {
+            for (const n of pair.subs.values()) n.remove();
+            pair.subs.clear();
+          }
+        }
+        actorsCache.clear();
+      }
+    };
+  }, []);
 
-  // 拖拽分隔条自由调高并持久化
-  const startResize = (e) => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    e.preventDefault();
-    const startY = e.clientY;
-    const startH = vp.getBoundingClientRect().height;
-    setDragging(true);
-    let lastH = startH;
-    const onMove = (ev) => {
-      lastH = Math.round(Math.max(120, Math.min(380, startH + (ev.clientY - startY))));
-      setCustomHeight(lastH);
+  // 6. 光标中心滚轮缩放：
+  //    默认直接铺满全窗口（用户居底、北墙贴顶）；工位放得下时不允许继续往小缩成蚂蚁，
+  //    最小缩放下限动态跟随当前全殿铺满所需 fit.zoom（工位增多放不下时自动放开缩放并向上延展）。
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const st = simRef.current;
+      const curFloor = latestRef.current.floor;
+      const fit = computeFitCamera(curFloor, st.viewW, st.viewH, st.insets);
+      const minZ = fit.zoom;
+      const maxZ = Math.max(1.90, minZ * 1.6);
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      const oldZ = st.cam.tzoom;
+      const nextZ = Math.max(minZ, Math.min(maxZ, oldZ * factor));
+      if (Math.abs(nextZ - oldZ) < 0.001) return;
+      if (nextZ <= minZ + 0.005) {
+        st.cam.tx = fit.x;
+        st.cam.ty = fit.y;
+        st.cam.tzoom = minZ;
+        st.cam.userControlled = false;
+        syncZoomPct(minZ);
+        return;
+      }
+      const worldX = (mx - st.viewW * 0.5) / oldZ + st.cam.tx;
+      const worldY = (my - st.viewH * 0.5) / oldZ + st.cam.ty;
+      st.cam.tzoom = nextZ;
+      st.cam.tx = worldX - (mx - st.viewW * 0.5) / nextZ;
+      st.cam.ty = worldY - (my - st.viewH * 0.5) / nextZ;
+      st.cam.userControlled = true;
+      clampCameraTarget(st, curFloor);
+      syncZoomPct(nextZ);
     };
-    const onUp = () => {
-      setDragging(false);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      try { if (typeof localStorage !== 'undefined') localStorage.setItem(HEIGHT_KEY, String(lastH)); } catch { /* 忽略 */ }
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const handleMouseDown = (e) => {
+    if (e.button !== 0) return;
+    const st = simRef.current;
+    st.drag = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      camStartX: st.cam.tx,
+      camStartY: st.cam.ty,
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
   };
 
-  const handleCanvasClick = (e) => {
+  useEffect(() => {
+    const end = () => { simRef.current.drag.active = false; };
+    window.addEventListener('mouseup', end);
+    window.addEventListener('blur', end);
+    return () => { window.removeEventListener('mouseup', end); window.removeEventListener('blur', end); };
+  }, []);
+
+  const findSubAt = (st, mx, my) => {
+    const z = st.cam.zoom;
+    for (const list of st.subRects.values()) {
+      for (const s of list) {
+        if (Math.hypot(s.sx - mx, (s.sy - 26 * z) - my) < 30 * z) return s;
+      }
+    }
+    return null;
+  };
+
+  /**
+   * 计算不会超出画布视口左右与顶部边缘的 Tooltip 锚点位置与对齐方向。
+   * @param {number} rawX 实体在画布内的期望 X 像素坐标。
+   * @param {number} rawY 实体头顶期望 Y 像素坐标。
+   * @param {number} fallbackBelowY 当顶部空间不足时改放实体下方的 Y 像素坐标。
+   * @param {number} viewW 画布当前视口宽度（px）。
+   * @returns {{x:number,y:number,align:'left'|'center'|'right',place:'above'|'below'}} 钳制后的锚点配置。
+   */
+  const placeHoveredTip = (rawX, rawY, fallbackBelowY, viewW) => {
+    const safeW = Math.max(320, viewW || 960);
+    const edgeMargin = 180;
+    let align = 'center';
+    let x = rawX;
+    if (rawX < edgeMargin) {
+      align = 'left';
+      x = Math.max(12, rawX - 24);
+    } else if (rawX > safeW - edgeMargin) {
+      align = 'right';
+      x = Math.min(safeW - 12, rawX + 24);
+    }
+    const place = rawY < 96 ? 'below' : 'above';
+    const y = place === 'below' ? fallbackBelowY : rawY;
+    return { x, y, align, place };
+  };
+
+  const handleMouseMove = (e) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const mx = ((e.clientX - rect.left) / rect.width) * 520;
-    const my = ((e.clientY - rect.top) / rect.height) * 220;
-    const st = animStateRef.current;
-    if (Math.hypot(st.sec.x - mx, st.sec.y - my) < 22) {
-      onSelectMain?.();
+    const st = simRef.current;
+    if (st.drag.active) {
+      const dx = e.clientX - st.drag.startX;
+      const dy = e.clientY - st.drag.startY;
+      if (Math.hypot(dx, dy) > 4) {
+        st.drag.moved = true;
+        st.cam.userControlled = true;
+        st.cam.tx = st.drag.camStartX - dx / st.cam.zoom;
+        st.cam.ty = st.drag.camStartY - dy / st.cam.zoom;
+        clampCameraTarget(st, latestRef.current.floor);
+      }
       return;
     }
-    let best = null;
-    let bestD = 26;
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const subHit = findSubAt(st, mx, my);
+    if (subHit) {
+      canvas.style.cursor = 'pointer';
+      if (st.hoveredPropId !== `sub:${subHit.id}`) {
+        st.hoveredPropId = `sub:${subHit.id}`;
+        const fmtSubStatus = NeigeClient.formatSubagentStatus || ((v) => v || '运行中');
+        const fullTask = (subHit.taskText || subHit.label || subHit.prompt || '').replace(/\s+/g, ' ').trim();
+        const taskLine = fullTask.length > 120 ? `${fullTask.slice(0, 120)}…` : fullTask;
+        const canOpenChat = Boolean(subHit.sessionId && !subHit.simulated && subHit.mode !== 'external');
+        const pos = placeHoveredTip(subHit.sx, subHit.sy - 56 * st.cam.zoom, subHit.sy + 26, st.viewW || rect.width);
+        setHoveredTip({
+          kind: 'sub',
+          title: `${subHit.name} · ${fmtSubStatus(subHit.status)}（${subHit.roleName} 的下属）`,
+          task: taskLine || `隶属「${subHit.parentTitle}」`,
+          parentTitle: fullTask ? subHit.parentTitle : '',
+          hint: canOpenChat ? '点击进入对话' : (subHit.simulated ? '点击查看详情' : '外部子代理 · 无本地会话'),
+          ...pos,
+        });
+      }
+      return;
+    }
     for (const a of derived.actors) {
       const ent = st.entities.get(a.key);
       if (!ent || ent.leaving) continue;
-      const d = Math.hypot(ent.x - mx, (ent.y - 6) - my);
-      if (d < bestD) { bestD = d; best = a; }
+      if (Math.hypot(ent.sx - mx, (ent.sy - 44 * st.cam.zoom) - my) < 52 * st.cam.zoom) {
+        canvas.style.cursor = 'pointer';
+        if (st.hoveredPropId !== `actor:${a.key}`) { st.hoveredPropId = `actor:${a.key}`; setHoveredTip(null); }
+        return;
+      }
     }
-    if (best) onSelectActor?.(best);
+    const overSecOrCat = Math.hypot(st.sec.sx - mx, (st.sec.sy - 44 * st.cam.zoom) - my) < 48 * st.cam.zoom
+      || Math.hypot(st.cat.sx - mx, (st.cat.sy - 26 * st.cam.zoom) - my) < 38 * st.cam.zoom;
+    const hit = st.propRects.find((p) => mx >= p.x && mx <= p.x + p.w && my >= p.y && my <= p.y + p.h) || null;
+    canvas.style.cursor = (hit || overSecOrCat) ? 'pointer' : '';
+    const nextHoverId = hit ? hit.id : null;
+    if (nextHoverId !== st.hoveredPropId) {
+      st.hoveredPropId = nextHoverId;
+      if (hit) {
+        const pos = placeHoveredTip(hit.x + hit.w / 2, hit.y - 6, hit.y + hit.h + 10, st.viewW || rect.width);
+        setHoveredTip({ text: hit.tip, ...pos });
+      } else {
+        setHoveredTip(null);
+      }
+    }
+  };
+
+  const handleMouseUp = (e) => {
+    const st = simRef.current;
+    const wasDrag = st.drag.moved;
+    st.drag.active = false;
+    st.drag.moved = false;
+    if (wasDrag) return;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    if (Math.hypot(st.cat.sx - mx, (st.cat.sy - 26 * st.cam.zoom) - my) < 38 * st.cam.zoom) {
+      st.cat.hop = 1.0;
+      st.cat.sleeping = false;
+      st.cat.sleepTimer = 2.5;
+      for (let i = 0; i < 5; i++) {
+        st.particles.push({
+          kind: 'text', text: '♥',
+          x: st.cat.x + (Math.random() - 0.5) * 32, y: st.cat.y - 44,
+          vx: (Math.random() - 0.5) * 26, vy: -36 - Math.random() * 18,
+          life: 1.0, maxLife: 1.0, color: '#ff7b9c',
+        });
+      }
+      showLocalToast(persona === 'emperor' ? '🐱 御猫醒来蹭了蹭龙袍：喵~' : '🐱 办公室橘猫开心得冒爱心~');
+      return;
+    }
+    if (Math.hypot(st.sec.sx - mx, (st.sec.sy - 44 * st.cam.zoom) - my) < 48 * st.cam.zoom) {
+      onSelectMain?.();
+      return;
+    }
+    const subHit = findSubAt(st, mx, my);
+    if (subHit) {
+      for (let i = 0; i < 6; i++) {
+        st.particles.push({
+          kind: 'text', text: persona === 'emperor' ? '✦' : '⚡',
+          x: subHit.x + (Math.random() - 0.5) * 24, y: subHit.y - 46,
+          vx: (Math.random() - 0.5) * 20, vy: -30 - Math.random() * 14,
+          life: 0.9, maxLife: 0.9, color: persona === 'emperor' ? '#f3cc73' : '#7dd3fc',
+        });
+      }
+      if (onSelectSubagent) {
+        onSelectSubagent(subHit);
+        if (subHit.mode === 'external') {
+          showLocalToast(`${subHit.name} 为外部子代理，暂无本地可交互会话`);
+        }
+      } else {
+        const fmtSubStatus = NeigeClient.formatSubagentStatus || ((v) => v || '运行中');
+        showLocalToast(`${subHit.name}（${fmtSubStatus(subHit.status)}）· ${subHit.taskText || `隶属「${subHit.parentTitle}」`}`);
+      }
+      return;
+    }
+    for (const a of derived.actors) {
+      const ent = st.entities.get(a.key);
+      if (!ent || ent.leaving) continue;
+      if (Math.hypot(ent.sx - mx, (ent.sy - 44 * st.cam.zoom) - my) < 52 * st.cam.zoom) {
+        onSelectActor?.(a);
+        return;
+      }
+    }
+    const hit = st.propRects.find((p) => mx >= p.x && mx <= p.x + p.w && my >= p.y && my <= p.y + p.h);
+    if (hit) {
+      if (hit.id === 'relay') onOpenSettings?.();
+      else if (hit.id === 'archive') onOpenCleanup?.();
+      else if (hit.id === 'coffee') {
+        for (const ent of st.entities.values()) {
+          st.particles.push({ kind: 'text', text: persona === 'emperor' ? '🍵' : '☕', x: ent.x, y: ent.y - 68, vx: 0, vy: -24, life: 1.2, maxLife: 1.2, color: '#fff' });
+        }
+        showLocalToast(persona === 'emperor' ? '🍵 已给全殿赐御茶提神！' : '☕ 已给全员续杯冰美式！');
+      } else {
+        showLocalToast(hit.tip);
+      }
+    }
   };
 
   const L = NeigeClient.copy(persona);
   const isEmp = persona === 'emperor';
-  const { actors, laterCount, externalCount, maxConcurrent } = derived;
-  const reporters = actors.filter((a) => a.stageState !== 'working');
-  const workingCount = actors.filter((a) => a.stageState === 'working').length;
-  const hasRep = reporters.length > 0 || Boolean(snapshot?.p0Banner);
-  const workStartPct = ((hasRep ? 94 : 52) / 220) * 100;
-  const selActor = actors.find((a) => a.key === selectedKey) || actors[0] || null;
-  const selChain = selActor?.fallbackChain || [];
+  const { actors } = derived;
+  const errCount = actors.filter((a) => a.stageState === 'error').length;
+  const reportCount = actors.filter((a) => a.stageState === 'waiting_decision' || a.stageState === 'review').length;
+  const patchPrefs = (patch) => onChangePrefs?.({ ...prefs, ...patch });
+  const timePalettes = NeigeClient.TIME_PALETTES || [];
+  const tmLabel = (timePalettes[prefs.timeOfDay || 0] || timePalettes[0] || { label: '🌙 深夜暖灯' }).label;
 
-  return h('div', { className: `ng-pw-dock mode-${dockMode}${dragging ? ' dragging' : ''}` },
-    h('div', { className: 'ng-pw-bar' },
-      h('div', { className: 'ng-pw-roster' },
+  const selectSecretarySkin = (skinId) => {
+    const resolved = NeigeClient.resolveSecretarySkin
+      ? NeigeClient.resolveSecretarySkin(skinId, persona)
+      : { id: skinId, label: skinId };
+    patchPrefs({ secretarySkin: resolved.id });
+    setSkinOpen(false);
+    const st = simRef.current;
+    st.sec.hop = 0.9;
+    for (let i = 0; i < 10; i++) {
+      const ang = (Math.PI * 2 * i) / 10;
+      st.particles.push({
+        kind: 'spark',
+        x: st.sec.x + Math.cos(ang) * 18,
+        y: st.sec.y - 44,
+        vx: Math.cos(ang) * 56,
+        vy: Math.sin(ang) * 24 - 36,
+        life: 0.65, maxLife: 0.65,
+        color: resolved.id === 'whale' ? '#60a5fa' : '#f2b45a',
+      });
+    }
+    showLocalToast(`已切换秘书形象：${resolved.label}`);
+  };
+
+  return h('div', { className: 'ng-iso-world' },
+    h('canvas', {
+      ref: canvasRef,
+      className: 'ng-iso-canvas',
+      onMouseDown: handleMouseDown,
+      onMouseMove: handleMouseMove,
+      onMouseUp: handleMouseUp,
+      onMouseLeave: () => {
+        simRef.current.drag.active = false;
+        simRef.current.hoveredPropId = null;
+        if (canvasRef.current) canvasRef.current.style.cursor = '';
+        setHoveredTip(null);
+      },
+    }),
+
+    h('div', { ref: hudRef, className: 'ng-iso-hud' },
+      h('div', {
+        'data-iso': 'sec',
+        className: `ng-iso-tag${!selectedKey ? ' selected' : ''}`,
+        role: 'button',
+        tabIndex: 0,
+        title: `回到${L.secretary}主会话`,
+        onClick: () => { onSelectMain?.(); focusActorOnCamera(null); },
+        onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectMain?.(); focusActorOnCamera(null); } },
+      },
+        h('div', { className: 'ng-iso-chip' },
+          h('span', { className: 'ng-iso-dot', style: { background: isEmp ? '#d9533f' : '#3b82f6' } }),
+          h('span', { className: 'ng-iso-title' }, L.secretary))),
+      h('div', {
+        'data-iso': 'sec-bub',
+        'data-active': attention?.message ? '1' : '0',
+        className: attention
+          ? `ng-iso-bub sec-call${attention.kind === 'question' || attention.gesture === 'urgent' ? ' urgent' : ''}`
+          : 'ng-iso-bub sec-chatter',
+        title: `点击回到${L.secretary}对话`,
+        onClick: () => { onSelectMain?.(); focusActorOnCamera(null); },
+      }, attention?.message || ''),
+      actors.map((a) => {
+        const roleName = isEmp ? a.role.emp : a.role.mod;
+        const badge = a.stageState === 'error' ? '💥' : a.stageState === 'waiting_decision' ? '❗' : a.stageState === 'review' ? '✅' : '';
+        const bubCls = a.stageState === 'error' ? ' err' : a.stageState === 'waiting_decision' ? ' warn' : '';
+        const pick = () => { onSelectActor?.(a); focusActorOnCamera(a.key); };
+        return h(React.Fragment, { key: a.key },
+          h('div', {
+            'data-iso-actor': a.key,
+            className: `ng-iso-tag${selectedKey === a.key ? ' selected' : ''}`,
+            role: 'button',
+            tabIndex: 0,
+            title: `${roleName} · ${a.shortTitle}${a.subCount > 0 ? ` (+${a.subCount}子代理)` : ''}（点击切入原生会话）`,
+            onClick: pick,
+            onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } },
+          },
+            h('div', { className: 'ng-iso-chip' },
+              h('span', { className: 'ng-iso-dot', style: { background: a.role.color } }),
+              h('span', { className: 'ng-iso-role' }, roleName),
+              badge ? h('span', { className: 'ng-iso-badge', 'aria-hidden': true }, badge) : null,
+              h('span', { className: 'ng-iso-title' }, a.title),
+              a.subCount > 0 ? h('span', { className: 'ng-iso-subcnt', title: `${a.subCount} 个下属子代理` }, `+${a.subCount}`) : null)),
+          a.stepNote ? h('div', {
+            'data-iso-bub': a.key,
+            className: `ng-iso-bub${bubCls}`,
+          }, a.stepNote) : null);
+      })),
+
+    hoveredTip ? h('div', {
+      className: `ng-iso-proptip${hoveredTip.kind === 'sub' ? ' is-sub' : ''}`,
+      'data-align': hoveredTip.align || 'center',
+      'data-place': hoveredTip.place || 'above',
+      style: { left: hoveredTip.x, top: hoveredTip.y },
+    }, hoveredTip.kind === 'sub'
+      ? h(React.Fragment, null,
+        h('div', { className: 'ng-iso-tip-head' }, hoveredTip.title),
+        h('div', { className: 'ng-iso-tip-task' }, hoveredTip.task),
+        h('div', { className: 'ng-iso-tip-meta' },
+          hoveredTip.parentTitle ? h('span', { className: 'ng-truncate' }, `隶属：${hoveredTip.parentTitle}`) : null,
+          hoveredTip.hint ? h('span', { className: 'ng-iso-tip-cta' }, hoveredTip.hint) : null))
+      : hoveredTip.text) : null,
+
+    toastMsg ? h('div', { className: 'ng-iso-toast' }, toastMsg) : null,
+
+    h('div', { className: 'ng-iso-topbar' },
+      h('div', { className: 'ng-iso-pillbar' },
         h('button', {
           type: 'button',
-          className: `ng-pw-mpill${!selectedKey ? ' active' : ''}`,
-          onClick: onSelectMain,
-        },
-          h('span', { className: 'ng-pw-mdot' }),
-          `${L.secretary}主会话`),
-        actors.map((a) => {
-          const dotCls = a.stageState === 'error' ? ' err' : a.stageState !== 'working' ? ' warn' : '';
-          const roleName = isEmp ? a.role.emp : a.role.mod;
+          className: `ng-iso-pbtn${!selectedKey ? ' active' : ''}`,
+          onClick: () => { onSelectMain?.(); focusActorOnCamera(null); },
+        }, `${L.secretary}主会话`),
+        h('span', { className: 'ng-iso-stat' }, `在岗 ${actors.length}`),
+        errCount > 0 ? h('span', { className: 'ng-iso-stat err' }, `异常 ${errCount}`) : null,
+        reportCount > 0 ? h('span', { className: 'ng-iso-stat warn' }, `待你定夺 ${reportCount}`) : null),
+
+      h('div', { className: 'ng-iso-pillbar' },
+        h('button', {
+          type: 'button',
+          className: 'ng-iso-pbtn',
+          title: '默认铺满全窗口（御案贴底）；滚轮可放大细看，点此复位铺满',
+          onClick: resetCamera,
+        }, `满屏 ${zoomPct}%`),
+        h('button', {
+          type: 'button',
+          className: 'ng-iso-pbtn',
+          onClick: () => patchPrefs({ timeOfDay: ((prefs.timeOfDay || 0) + 1) % 3 }),
+        }, tmLabel),
+        h('button', {
+          type: 'button',
+          className: `ng-iso-pbtn${prefs.dock === 'bottom' ? ' active' : ''}`,
+          onClick: () => patchPrefs({ dock: 'bottom' }),
+        }, '底浮御览'),
+        h('button', {
+          type: 'button',
+          className: `ng-iso-pbtn${prefs.dock === 'side' ? ' active' : ''}`,
+          onClick: () => patchPrefs({ dock: 'side' }),
+        }, '右浮书案'),
+        h('button', {
+          type: 'button',
+          className: `ng-iso-pbtn${skinOpen ? ' active' : ''}`,
+          title: `当前秘书形象：${activeSkin.label}（点击切换）`,
+          onClick: () => { setSkinOpen((v) => !v); setStyleOpen(false); },
+        }, `换秘书 · ${activeSkin.label}`),
+        h('button', {
+          type: 'button',
+          className: `ng-iso-pbtn${styleOpen ? ' active' : ''}`,
+          onClick: () => { setStyleOpen((v) => !v); setSkinOpen(false); },
+        }, '调主题'))),
+
+    skinOpen ? h('div', { className: 'ng-iso-skin-pop' },
+      h('div', { className: 'ng-px-theme-row', style: { justifyContent: 'space-between' } },
+        h('span', { className: 'ng-px-lbl' }, '选择秘书形象'),
+        h('button', { type: 'button', className: 'ng-link', onClick: () => setSkinOpen(false) }, '✕')),
+      h('div', { className: 'ng-iso-skin-grid' },
+        (NeigeClient.SECRETARY_SKINS || []).map((sk) => {
+          const info = NeigeClient.resolveSecretarySkin(sk.id, persona);
+          const isCur = activeSkin.id === sk.id;
           return h('button', {
-            key: a.key,
+            key: sk.id,
             type: 'button',
-            className: `ng-pw-mpill${selectedKey === a.key ? ' active' : ''}`,
-            title: `${roleName} · ${a.title}`,
-            onClick: () => onSelectActor?.(a),
+            className: `ng-iso-skin-card${isCur ? ' active' : ''}`,
+            title: info.desc,
+            onClick: () => selectSecretarySkin(sk.id),
           },
-            h('span', { className: `ng-pw-mdot${dotCls}` }),
-            `${roleName}·${a.title.slice(0, 7)}`);
-        })),
-      h('div', { className: 'ng-pw-bar-right' },
-        h('div', { className: 'ng-pw-seg', role: 'group', 'aria-label': '像素世界显示模式' },
-          [['mini', '收起'], ['companion', '伴随'], ['full', '全景']].map(([m, lbl]) =>
-            h('button', {
-              key: m,
-              type: 'button',
-              className: dockMode === m ? 'active' : '',
-              onClick: () => setDockMode(m),
-            }, lbl)))),
-    ),
-
-    dockMode !== 'mini' ? h('div', {
-      ref: viewportRef,
-      className: 'ng-pw-viewport',
-      style: customHeight ? { height: customHeight } : undefined,
-    },
-      h('canvas', {
-        ref: canvasRef,
-        className: 'ng-pw-canvas',
-        width: 520,
-        height: 220,
-        onClick: handleCanvasClick,
-      }),
-      h('div', { ref: hudRef, className: 'ng-pw-hud' },
-        h('div', { className: 'ng-pw-plaque', style: { left: `${(110 / 520) * 100}%`, top: `${(17 / 220) * 100}%` } }, isEmp ? '御 书 房' : '总 经 办'),
-        h('div', {
-          className: `ng-pw-zone${hasRep ? ' alert' : ''}`,
-          style: { left: 10, top: `${(36 / 220) * 100}%` },
-        }, `${isEmp ? '殿前奏报区' : '汇报台'}${reporters.length > 0 ? ` (${reporters.length}人)` : ' · 空闲让位'}`),
-        h('div', {
-          className: 'ng-pw-zone',
-          style: { left: 10, top: `${workStartPct}%` },
-        }, `${isEmp ? '六部办差堂' : '并发工位'} (${workingCount}/${maxConcurrent})`),
-
-        h('div', { className: 'ng-pw-actor', style: { left: `${(236 / 520) * 100}%`, top: `${(29 / 220) * 100}%`, pointerEvents: 'none' } },
-          h('div', { className: 'ng-pw-name' }, isEmp ? '陛下' : '老板')),
-        h('div', {
-          'data-pw': 'sec',
-          className: `ng-pw-actor${!selectedKey ? ' selected' : ''}`,
-          style: { left: `${(284 / 520) * 100}%`, top: `${(29 / 220) * 100}%` },
-          onClick: onSelectMain,
-        }, h('div', { className: 'ng-pw-name' }, L.secretary)),
-
-        actors.map((a) => {
-          const roleName = isEmp ? a.role.emp : a.role.mod;
-          const badge = a.stageState === 'error' ? ' 💥' : a.stageState === 'waiting_decision' ? ' ❗' : a.stageState === 'review' ? ' ✅' : '';
-          const bubTone = a.stageState === 'error' ? ' err' : a.stageState === 'waiting_decision' ? ' warn' : '';
-          return h(React.Fragment, { key: a.key },
             h('div', {
-              'data-pw-actor': a.key,
-              className: `ng-pw-actor${selectedKey === a.key ? ' selected' : ''}`,
-              title: `${roleName} · ${a.title}（点击原地打开原生会话）`,
-              style: { left: '50%', top: '58%' },
-              onClick: () => onSelectActor?.(a),
-            },
-              h('div', { className: 'ng-pw-role', style: { background: a.role.color } }, `${roleName}${badge}`),
-              h('div', { className: 'ng-pw-name' }, a.shortTitle)),
-            a.stepNote ? h('div', {
-              'data-pw-bub': a.key,
-              className: `ng-pw-bub${bubTone}`,
-              style: { left: '50%', top: '46%' },
-            }, a.stepNote) : null);
-        }),
+              className: 'ng-iso-skin-thumb',
+              style: { backgroundImage: `url(/api/neige/assets/pixel/${info.file}?v=${assetVer})` },
+            }),
+            h('span', { className: 'ng-iso-skin-name' }, info.label));
+        }))) : null,
 
-        h('div', { className: 'ng-pw-bottom' },
-          h('div', { className: 'ng-pw-fac-group' },
-            h('span', { className: 'ng-pw-fac', title: '派新活进门入座，结案挥手出门退场' }, `🚪 ${isEmp ? '宫门' : '电梯门'}`),
-            h('button', {
-              type: 'button',
-              className: 'ng-pw-fac',
-              title: '点击管理模型策略与多中转顺位链',
-              onClick: onOpenSettings,
-            },
-              `⚡ ${isEmp ? '驿站' : '机房'}`,
-              selChain.length > 0
-                ? selChain.slice(0, 3).map((r, i) => h('span', { key: `${r.provider}/${i}`, className: `ng-pw-rdot${i === 0 ? ' on' : ''}` }, `#${i + 1}`))
-                : h('span', { className: 'ng-pw-rdot' }, '策略'))),
-          h('div', { className: 'ng-pw-fac-group' },
-            h('span', { className: `ng-pw-fac${laterCount > 0 ? ' lit' : ''}` }, `⏳ ${L.laterTitle} ${laterCount}`),
-            h('span', { className: `ng-pw-fac${externalCount > 0 ? ' lit' : ''}` }, `📬 外联 ${externalCount}`),
-            h('button', { type: 'button', className: 'ng-pw-fac', onClick: onOpenCleanup }, `🗄️ ${L.cleanupTitle}`))))) : null,
-
-    dockMode !== 'mini' ? h('div', {
-      className: 'ng-pw-resizer',
-      title: '上下拖动自由调节像素舞台高度',
-      onMouseDown: startResize,
-    }) : null);
+    styleOpen ? h('div', { className: 'ng-iso-theme-pop' },
+      h('div', { className: 'ng-px-theme-row' },
+        h('span', { className: 'ng-px-lbl' }, '对话皮肤'),
+        NeigeClient.PIXEL_THEME_PRESETS.map((p) =>
+          h('button', {
+            key: p.id,
+            type: 'button',
+            className: `ng-iso-pbtn${prefs.theme === p.id ? ' active' : ''}`,
+            title: p.desc,
+            onClick: () => patchPrefs({ theme: p.id, customBg: '', customAccent: '' }),
+          }, p.label))),
+      h('div', { className: 'ng-px-theme-row' },
+        h('span', { className: 'ng-px-lbl' }, '框体'),
+        h('button', { type: 'button', className: `ng-iso-pbtn${prefs.frame === 'modern' ? ' active' : ''}`, onClick: () => patchPrefs({ frame: 'modern' }) }, '柔和玻璃'),
+        h('button', { type: 'button', className: `ng-iso-pbtn${prefs.frame === 'pixel' ? ' active' : ''}`, onClick: () => patchPrefs({ frame: 'pixel' }) }, '像素硬边'),
+        h('label', { className: 'ng-px-color-pick' },
+          '底色',
+          h('input', { type: 'color', value: prefs.customBg || (isEmp ? '#17120f' : '#0f1623'), onChange: (e) => patchPrefs({ customBg: e.target.value }) })),
+        h('label', { className: 'ng-px-color-pick' },
+          '强调',
+          h('input', { type: 'color', value: prefs.customAccent || (isEmp ? '#d9533f' : '#3b82f6'), onChange: (e) => patchPrefs({ customAccent: e.target.value }) })),
+        (prefs.customBg || prefs.customAccent)
+          ? h('button', { type: 'button', className: 'ng-link', onClick: () => patchPrefs({ customBg: '', customAccent: '' }) }, '还原')
+          : null)) : null);
 };
