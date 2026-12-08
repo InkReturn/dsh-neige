@@ -196,15 +196,23 @@ export function createWorkerManager(ctx, store, options = {}) {
   const notifier = options?.notifier ?? null;
   const maxStepsPerTurn = Math.max(5, Number(options?.maxStepsPerTurn) || DEFAULT_MAX_STEPS_PER_TURN);
   const workerHandles = new Map();
+  const workerDisposersByRunId = new Map();
   const workerSessionIds = new Set();
   const attachedWorkerAgents = new WeakSet();
   const pendingNativeQuestions = new Map();
   const ownedDisposers = new Set();
   const telemetryCache = new Map();
+  const inflightTelemetry = new Set();
   const hotTelemetry = new Map();
   const telemetryListeners = new Set();
   const TELEMETRY_TTL_MS = 5000;
   let disposed = false;
+
+  function emitTelemetryChange(runId, payload = null) {
+    for (const fn of telemetryListeners) {
+      try { fn(runId, payload); } catch { /* 忽略单个监听异常 */ }
+    }
+  }
 
   /**
    * 更新某 Run 的内存态热遥测（不触发账本写盘、不递增 version），并通知节流 SSE 广播器。
@@ -213,7 +221,8 @@ export function createWorkerManager(ctx, store, options = {}) {
    * @returns {object} 更新后的热态条目。
    */
   function updateHotTelemetry(runId, patch = {}) {
-    const cur = hotTelemetry.get(runId) ?? { trace: [] };
+    const cur = hotTelemetry.get(runId) ?? { trace: [], _seq: 0 };
+    cur._seq = (cur._seq || 0) + 1;
     if (patch.steps !== undefined) cur.steps = patch.steps;
     if (patch.tokens !== undefined) cur.tokens = patch.tokens;
     if (patch.stepNote !== undefined) cur.stepNote = patch.stepNote;
@@ -227,10 +236,24 @@ export function createWorkerManager(ctx, store, options = {}) {
       }].slice(-12);
     }
     hotTelemetry.set(runId, cur);
-    for (const fn of telemetryListeners) {
-      try { fn(runId, cur); } catch { /* 忽略单个监听异常 */ }
-    }
+    emitTelemetryChange(runId, cur);
     return cur;
+  }
+
+  /**
+   * 在回合落盘结束后按版本号安全回收该 Run 的热遥测与遥测缓存（避免长跑内存只增不减）。
+   * @param {string} runId 目标执行记录 ID。
+   * @param {number|undefined} expectedSeq 落盘前捕获的热遥测序号，若有更新事件则跳过回收。
+   * @returns {void}
+   */
+  function pruneRunTelemetryIfIdle(runId, expectedSeq) {
+    const latestRun = store.getState()?.runs?.find(r => r.id === runId);
+    if (latestRun && ['running', 'paused'].includes(latestRun.status)) return;
+    const cur = hotTelemetry.get(runId);
+    if (!cur || expectedSeq === undefined || cur._seq === expectedSeq) {
+      hotTelemetry.delete(runId);
+    }
+    telemetryCache.delete(runId);
   }
 
   /** 注册内存热遥测变更订阅（供 SSE 节流推送消费）。 */
@@ -519,7 +542,31 @@ export function createWorkerManager(ctx, store, options = {}) {
     let turnSteps = 0;
     let recentTools = [];
     let circuitBreakReason = null;
-    const track = (off) => { if (typeof off === 'function') ownedDisposers.add(off); };
+    const agentDisposers = [];
+    const track = (handle) => {
+      if (typeof handle === 'function') agentDisposers.push(handle);
+      else if (typeof handle?.dispose === 'function') agentDisposers.push(() => handle.dispose());
+    };
+    let workerCleaned = false;
+    const cleanupWorker = () => {
+      if (workerCleaned) return;
+      workerCleaned = true;
+      for (const fn of agentDisposers.splice(0).reverse()) {
+        try { fn(); } catch { /* 忽略单个释放异常 */ }
+      }
+      staged.clear();
+      turnCommands.clear();
+      if (workerDisposersByRunId.get(run.id) === cleanupWorker) {
+        workerDisposersByRunId.delete(run.id);
+      }
+      const curHandle = workerHandles.get(run.id);
+      if (curHandle && curHandle.agent === agent && !curHandle.owned) {
+        workerHandles.delete(run.id);
+      }
+      pruneRunTelemetryIfIdle(run.id);
+    };
+    workerDisposersByRunId.set(run.id, cleanupWorker);
+    track(agentCtx.effect?.(() => cleanupWorker, 'neige:worker-scoped-runtime'));
 
     /** 触发防跑飞熔断：立即取消当前 Worker 回合，防止死循环耗尽套餐额度。 */
     const triggerCircuitBreaker = (reasonText) => {
@@ -845,7 +892,9 @@ export function createWorkerManager(ctx, store, options = {}) {
           traceEntry: { type: 'assistant/message', turn: data.turn, model: observed, text: reply.slice(0, 160) },
         });
         const cmd = messageId ? store.getState().commands.find(item => item.runId === run.id && item.messageId === messageId) : null;
-        const needPersist = (cmd && cmd.deliveryStatus !== 'delivered') || (observed && observed !== curRun?.observedModel);
+        const hasStaleFailedCmd = curRun?.status === 'running'
+          && store.getState().commands.some(item => item.runId === run.id && ['failed', 'unknown'].includes(item.deliveryStatus) && item.messageId !== messageId);
+        const needPersist = (cmd && cmd.deliveryStatus !== 'delivered') || hasStaleFailedCmd || (observed && observed !== curRun?.observedModel);
         if (needPersist) {
           void bgMutate(state => {
             const current = state.runs.find(item => item.id === run.id);
@@ -868,6 +917,13 @@ export function createWorkerManager(ctx, store, options = {}) {
               const liveCmd = state.commands.find(item => item.runId === run.id && item.messageId === messageId);
               if (liveCmd && liveCmd.deliveryStatus !== 'delivered') {
                 updateCommandDelivery(state, liveCmd.id, 'delivered', { sessionId, turn: data.turn, evidence: 'assistant/message' });
+              }
+            }
+            if (current?.status === 'running') {
+              for (const stale of state.commands) {
+                if (stale.runId === run.id && ['failed', 'unknown'].includes(stale.deliveryStatus) && stale.messageId !== messageId) {
+                  stale.deliveryStatus = 'cancelled';
+                }
               }
             }
             return { ok: true };
@@ -894,13 +950,23 @@ export function createWorkerManager(ctx, store, options = {}) {
           traceEntry: { type: 'tool/call', turn: data.turn, name: data.name },
         });
         const cmd = messageId ? store.getState().commands.find(item => item.runId === run.id && item.messageId === messageId) : null;
-        if (cmd && cmd.deliveryStatus !== 'delivered') {
+        const curRunForTool = store.getState().runs.find(item => item.id === run.id);
+        const hasStaleFailedCmd = curRunForTool?.status === 'running'
+          && store.getState().commands.some(item => item.runId === run.id && ['failed', 'unknown'].includes(item.deliveryStatus) && item.messageId !== messageId);
+        if ((cmd && cmd.deliveryStatus !== 'delivered') || hasStaleFailedCmd) {
           void bgMutate(state => {
             const current = state.runs.find(item => item.id === run.id);
             pushRunTrace(current, 'tool/call', { turn: data.turn, name: data.name });
-            const liveCmd = state.commands.find(item => item.runId === run.id && item.messageId === messageId);
+            const liveCmd = messageId ? state.commands.find(item => item.runId === run.id && item.messageId === messageId) : null;
             if (liveCmd && liveCmd.deliveryStatus !== 'delivered') {
               updateCommandDelivery(state, liveCmd.id, 'delivered', { sessionId, turn: data.turn, evidence: 'tool/call', tool: data.name });
+            }
+            if (current?.status === 'running') {
+              for (const stale of state.commands) {
+                if (stale.runId === run.id && ['failed', 'unknown'].includes(stale.deliveryStatus) && stale.messageId !== messageId) {
+                  stale.deliveryStatus = 'cancelled';
+                }
+              }
             }
             return { ok: true };
           });
@@ -916,6 +982,7 @@ export function createWorkerManager(ctx, store, options = {}) {
       if (event.type === 'turn/end') {
         const reasonKind = data.reason?.kind;
         const hot = hotTelemetry.get(run.id);
+        const hotSeq = hot?._seq;
         if (reasonKind === 'error' || reasonKind === 'aborted') {
           const messageId = turnCommands.get(data.turn);
           const stage = reasonKind === 'aborted' ? 'cancelled' : 'failed';
@@ -963,6 +1030,7 @@ export function createWorkerManager(ctx, store, options = {}) {
             return { ok: true };
           }).then(async () => {
             if (disposed) return;
+            pruneRunTelemetryIfIdle(run.id, hotSeq);
             const snapState = store.getState();
             const latestTask = snapState.tasks.find(t => t.id === task.id) || task;
             const latestRun = snapState.runs.find(r => r.id === run.id) || run;
@@ -1047,19 +1115,29 @@ export function createWorkerManager(ctx, store, options = {}) {
             pushRunTrace(current, 'turn/end', { turn: data.turn, reason: reasonKind ?? 'completed' });
             const hasPendingQuestion = [...pendingNativeQuestions.values()].some(q => q.runId === run.id)
               || state.decisions.some(d => d.taskId === task.id && d.runId === run.id && d.status === 'pending');
-            if (!hasPendingQuestion && ['running', 'paused'].includes(current.status) && curTask?.status !== 'waiting_decision') {
-              recordWorkerProgress(state, {
-                runId: run.id,
-                completed: true,
-                skipEvidenceGate: true,
-                stepNote: '本轮已完成，可审阅结论',
-                lastActive: '刚刚',
-              });
-              didComplete = true;
+            if (!hasPendingQuestion && curTask?.status !== 'waiting_decision') {
+              if (['running', 'paused'].includes(current.status)) {
+                recordWorkerProgress(state, {
+                  runId: run.id,
+                  completed: true,
+                  skipEvidenceGate: true,
+                  stepNote: '本轮已完成，可审阅结论',
+                  lastActive: '刚刚',
+                });
+                didComplete = true;
+              } else if (current.status === 'completed' && !current.archived) {
+                // 已完赛 Worker 后续又被续跑/唤醒执行新回合时，正常收尾同样主动汇报给首辅（不重开已结项任务状态）。
+                current.endedAt = new Date().toISOString();
+                current.stepNote = '后续回合已完成，可审阅最新结论';
+                current.lastActive = '刚刚';
+                didComplete = true;
+              }
             }
             return { ok: true };
           }).then(() => {
-            if (!disposed && didComplete && notifier) {
+            if (disposed) return;
+            pruneRunTelemetryIfIdle(run.id, hotSeq);
+            if (didComplete && notifier) {
               const latestTask = store.getState().tasks.find(t => t.id === task.id) || task;
               const hasHandoff = Boolean(latestTask?.handoff);
               notifier.notify({
@@ -1092,6 +1170,14 @@ export function createWorkerManager(ctx, store, options = {}) {
         if (wp.allowSubagents) return list;
         return list.filter(t => !WORKER_SUBAGENT_TOOLS.has(t?.name));
       }));
+      // 3.7.1 监听该 Worker 派生/结束下级子代理的实时生命周期事件：立即刷新子代理列表并推流到编队与像素殿。
+      const onSubagentEdge = () => {
+        if (disposed) return;
+        telemetryCache.delete(run.id);
+        void sampleRunTelemetry(run, { emitOnChange: true });
+      };
+      track(agentCtx.on('subagent/start', onSubagentEdge));
+      track(agentCtx.on('subagent/end', onSubagentEdge));
     }
     try {
       track(agentCtx.systemPrompt?.section?.({
@@ -1423,6 +1509,7 @@ export function createWorkerManager(ctx, store, options = {}) {
       }
       if (sideEffect.type === 'worker.abort') {
         agent.cancel({ kind: 'user' });
+        telemetryCache.delete(run.id);
         return { ok: true, type: sideEffect.type, sessionId: entry.sessionId };
       }
       return { ok: false, type: sideEffect.type, error: `未知 Worker 副作用：${sideEffect.type}` };
@@ -1496,9 +1583,96 @@ export function createWorkerManager(ctx, store, options = {}) {
   }
 
   /**
+   * 采样单个活跃 Worker 的真实上下文压力与下级子代理树，更新 telemetryCache；
+   * 兼容 DSH 0.2.2 `SubagentDescendantListEntry`（无 status 字段，按 agents.get(id) 实时推导 running/done）。
+   * @param {object} run 目标执行记录（需含 id 与 sessionId）。
+   * @param {{emitOnChange?:boolean}} [opts] 是否在采样结果有变化时主动触发 SSE 广播。
+   * @returns {Promise<object|null>} 最新遥测缓存条目或 null。
+   */
+  async function sampleRunTelemetry(run, opts = {}) {
+    if (disposed || !run || run.simulated || !run.sessionId || run.archived) return null;
+    if (inflightTelemetry.has(run.id)) return telemetryCache.get(run.id) ?? null;
+    inflightTelemetry.add(run.id);
+    const agents = ctx.get('agents') ?? ctx.agents;
+    const sessions = ctx.get('sessions');
+    const subagents = ctx.get('subagents');
+    const tokenMeter = ctx.get('tokenMeter');
+    const prevCache = telemetryCache.get(run.id);
+    const now = Date.now();
+    try {
+      const live = agents?.get?.(run.sessionId);
+      const agent = live?.agent ?? live;
+      const session = sessions?.get?.(run.sessionId) ?? agent?.session;
+      const nextCache = { at: now };
+      if (session && typeof tokenMeter?.contextPressure === 'function') {
+        const pressure = await tokenMeter.contextPressure(session);
+        if (pressure) {
+          const computedPct = Number(pressure.contextWindow) > 0
+            ? (Number(pressure.pressureTokens) / Number(pressure.contextWindow)) * 100
+            : undefined;
+          const pct = pressure.percent ?? pressure.pct ?? pressure.contextPct ?? computedPct;
+          if (pct !== undefined) nextCache.contextPct = pct;
+          const segs = pressure.segments ?? pressure.segs;
+          if (segs !== undefined) nextCache.ctxSegs = segs;
+        }
+      }
+      if (typeof subagents?.listDescendants === 'function') {
+        const descendants = await subagents.listDescendants(run.sessionId);
+        const mapped = (descendants ?? [])
+          .filter(item => item && item.kind !== 'diagnostic')
+          .map(item => {
+            const childSid = item.sessionId ?? item.agent?.id ?? item.id;
+            const liveChildWrap = childSid ? agents?.get?.(childSid) : null;
+            const liveChild = liveChildWrap?.agent ?? liveChildWrap;
+            const explicitStatus = item.status ?? item.activity ?? item.agent?.status;
+            const rawStatus = explicitStatus ?? (liveChild?.status === 'running' ? 'running' : 'done');
+            const normStatus = rawStatus === 'inactive' || rawStatus === 'completed' ? 'done' : rawStatus;
+            const displayName = item.path ?? item.name ?? item.label ?? item.agent?.name ?? childSid;
+            const taskLabel = typeof item.label === 'string' && item.label.trim()
+              ? item.label.trim()
+              : (typeof item.description === 'string' && item.description.trim() ? item.description.trim() : '');
+            const promptText = typeof item.prompt === 'string' && item.prompt.trim()
+              ? item.prompt.trim()
+              : taskLabel;
+            const subMode = typeof item.mode === 'string' ? item.mode : 'continuable';
+            return {
+              id: item.id ?? childSid,
+              code: item.code ?? item.path ?? item.name,
+              color: item.color,
+              name: displayName,
+              label: taskLabel,
+              sessionId: childSid,
+              parentId: item.parentId ?? run.sessionId,
+              mode: subMode,
+              model: item.model ?? liveChild?.model ?? item.agent?.model,
+              status: normStatus,
+              tokens: item.tokens,
+              steps: item.steps,
+              contextPct: item.contextPct,
+              prompt: promptText,
+              reply: item.reply,
+            };
+          });
+        nextCache.subagents = mapped;
+      }
+      telemetryCache.set(run.id, nextCache);
+      if (opts.emitOnChange) {
+        const prevSig = JSON.stringify({ p: prevCache?.contextPct, s: prevCache?.subagents });
+        const nextSig = JSON.stringify({ p: nextCache.contextPct, s: nextCache.subagents });
+        if (prevSig !== nextSig) emitTelemetryChange(run.id, nextCache);
+      }
+      return nextCache;
+    } catch (error) {
+      return { at: now, telemetryError: String(error?.message ?? error) };
+    } finally {
+      inflightTelemetry.delete(run.id);
+    }
+  }
+
+  /**
    * 为账本快照补充内存热遥测与真实活跃 Worker 上下文压力 / Subagent 遥测（并行 + 5s 缓存，跳过历史已结束 Run）。
    * @param {object} snapshot store.getSnapshot 返回的基础快照。
-   * @param {{cachedOnly?:boolean}} [opts] cachedOnly=true 时仅回填内存缓存，零异步等待（用于极速接口与 SSE 推流）。
+   * @param {{cachedOnly?:boolean}} [opts] cachedOnly=true 时先立即回填缓存，缓存过期则异步后台刷新并在变更后推 SSE（不阻塞当前帧）。
    * @returns {Promise<object>} 增强快照；simulated Run 与历史 Run 原样保留。
    */
   async function enrichSnapshot(snapshot, opts = {}) {
@@ -1518,10 +1692,6 @@ export function createWorkerManager(ctx, store, options = {}) {
       return run;
     });
     const enriched = { ...snapshot, runs };
-    const agents = ctx.get('agents') ?? ctx.agents;
-    const sessions = ctx.get('sessions');
-    const subagents = ctx.get('subagents');
-    const tokenMeter = ctx.get('tokenMeter');
     const now = Date.now();
 
     // 2. 仅对未归档的活跃（running/paused）真实 Run 采样遥测；并行拉取并按 5s TTL 缓存，彻底避免阻塞事件循环。
@@ -1532,52 +1702,24 @@ export function createWorkerManager(ctx, store, options = {}) {
         return;
       }
       const cached = telemetryCache.get(run.id);
-      if (cached && (opts.cachedOnly || now - cached.at < TELEMETRY_TTL_MS)) {
+      const isFresh = Boolean(cached && now - cached.at < TELEMETRY_TTL_MS);
+      if (cached) {
         if (cached.contextPct !== undefined) run.contextPct = cached.contextPct;
         if (cached.ctxSegs !== undefined) run.ctxSegs = cached.ctxSegs;
         if (cached.subagents !== undefined) run.subagents = cached.subagents;
+      }
+      if (isFresh) return;
+      if (opts.cachedOnly) {
+        // SSE/动作响应路径绝不阻塞，但对未采样或已过期的活跃 Run 发起非阻塞后台刷新，采回新子代理后自动推 SSE。
+        void sampleRunTelemetry(run, { emitOnChange: true });
         return;
       }
-      if (opts.cachedOnly) return;
-      try {
-        const live = agents?.get?.(run.sessionId);
-        const agent = live?.agent ?? live;
-        const session = sessions?.get?.(run.sessionId) ?? agent?.session;
-        const nextCache = { at: now };
-        if (session && typeof tokenMeter?.contextPressure === 'function') {
-          const pressure = await tokenMeter.contextPressure(session);
-          if (pressure) {
-            const computedPct = Number(pressure.contextWindow) > 0
-              ? (Number(pressure.pressureTokens) / Number(pressure.contextWindow)) * 100
-              : undefined;
-            const pct = pressure.percent ?? pressure.pct ?? pressure.contextPct ?? computedPct;
-            if (pct !== undefined) { run.contextPct = pct; nextCache.contextPct = pct; }
-            const segs = pressure.segments ?? pressure.segs;
-            if (segs !== undefined) { run.ctxSegs = segs; nextCache.ctxSegs = segs; }
-          }
-        }
-        if (typeof subagents?.listDescendants === 'function') {
-          const descendants = await subagents.listDescendants(run.sessionId);
-          const mapped = (descendants ?? []).map(item => ({
-            id: item.id ?? item.agent?.id,
-            code: item.code ?? item.name,
-            color: item.color,
-            name: item.name ?? item.agent?.name,
-            sessionId: item.sessionId ?? item.agent?.id,
-            model: item.model ?? item.agent?.model,
-            status: item.status ?? item.activity ?? item.agent?.status,
-            tokens: item.tokens,
-            steps: item.steps,
-            contextPct: item.contextPct,
-            prompt: item.prompt,
-            reply: item.reply,
-          }));
-          run.subagents = mapped;
-          nextCache.subagents = mapped;
-        }
-        telemetryCache.set(run.id, nextCache);
-      } catch (error) {
-        run.telemetryError = String(error?.message ?? error);
+      const sampled = await sampleRunTelemetry(run, { emitOnChange: false });
+      if (sampled) {
+        if (sampled.contextPct !== undefined) run.contextPct = sampled.contextPct;
+        if (sampled.ctxSegs !== undefined) run.ctxSegs = sampled.ctxSegs;
+        if (sampled.subagents !== undefined) run.subagents = sampled.subagents;
+        if (sampled.telemetryError) run.telemetryError = sampled.telemetryError;
       }
     }));
     return enriched;
@@ -1687,6 +1829,15 @@ export function createWorkerManager(ctx, store, options = {}) {
         pushRunTrace(curRun, 'model/switch', { provider: modelConfig.provider, model: modelConfig.model, effort: modelConfig.reasoningEffort, resumed: Boolean(resume && wasStopped && !blockedByPending) });
       }
       if (resume && curTask && !blockedByPending) {
+        // 原地换模续跑已取代上一回合因额度/通道报错而标 failed 的旧命令，必须同步作废，
+        // 否则 syncStack 会把已恢复运行的任务重新塞回待办栈并误显示「指令未送达」。
+        for (const cmd of current.commands || []) {
+          if (cmd.taskId === curTask.id && cmd.runId === runId && ['failed', 'unknown'].includes(cmd.deliveryStatus)) {
+            cmd.deliveryStatus = 'cancelled';
+            cmd.deliveryLog = cmd.deliveryLog || [];
+            cmd.deliveryLog.push({ stage: 'cancelled', at: new Date().toISOString(), reason: 'superseded_by_switch_model', model: modelLabel });
+          }
+        }
         current.stackOrder = (current.stackOrder || []).filter(ref => !(ref.kind === 'task' && ref.id === curTask.id));
       }
       return { ok: true };
@@ -1732,7 +1883,11 @@ export function createWorkerManager(ctx, store, options = {}) {
       pendingNativeQuestions.delete(callId);
       pending.reject(new Error(`内阁 Worker 管理器已卸载：${callId}`));
     }
-    // 2. 清理本管理器额外持有的 disposer 与自有 Worker 句柄（不误销毁热重载借用的存活句柄）。
+    // 2. 清理按 Run 归属的 Worker 监听、额外 disposer、内存遥测缓存与自有 Worker 句柄（不误销毁热重载借用的存活句柄）。
+    for (const cleanupOne of [...workerDisposersByRunId.values()]) {
+      try { cleanupOne(); } catch { /* 卸载继续，不掩盖其余清理 */ }
+    }
+    workerDisposersByRunId.clear();
     for (const disposeOne of ownedDisposers) {
       try { await disposeOne(); } catch { /* 卸载继续，不掩盖其余清理 */ }
     }
@@ -1743,6 +1898,8 @@ export function createWorkerManager(ctx, store, options = {}) {
       }
     }
     workerHandles.clear();
+    hotTelemetry.clear();
+    telemetryCache.clear();
     telemetryListeners.clear();
   }
 
