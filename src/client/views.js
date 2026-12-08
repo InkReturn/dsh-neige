@@ -283,6 +283,9 @@ NeigeClient.FleetView = function FleetView({ ctx, onSwitchToChat }) {
                           h('span', { className: 'ng-node-code', style: { background: sa.color || '#47b881' } }, sa.code || `A${idx + 1}`),
                           h('strong', { className: 'ng-truncate' }, sa.name || 'subagent'),
                           h('span', { className: `ng-tag ${NG_RUN_CLS[sa.status] || ''}` }, NG_RUN_STATUS[sa.status] || sa.status || '—')),
+                        sa.label && sa.label !== sa.name
+                          ? h('div', { className: 'ng-muted ng-truncate', style: { fontSize: 11 }, title: sa.label }, sa.label)
+                          : null,
                         h('div', { className: 'ng-muted ng-mono ng-truncate' }, sa.model || '—'),
                         h('div', { className: 'ng-node-metrics' },
                           h('span', null, ngFormatTokens(sa.tokens) || '—'),
@@ -293,8 +296,16 @@ NeigeClient.FleetView = function FleetView({ ctx, onSwitchToChat }) {
                       h('div', { className: 'ng-grow' },
                         h('strong', null, activeSub ? `${activeSub.code || 'SUB'} · ${activeSub.name}` : parent.title),
                         h('div', { className: 'ng-muted ng-mono' }, `${activeSub ? (activeSub.model || '—') : ngModelLabel(head.observed || head.bound || head.requested)}${ngFormatTokens(inspected.tokens) ? ` · ${ngFormatTokens(inspected.tokens)}` : ''}`)),
-                      !head.simulated && (activeSub?.sessionId || head.sessionId)
-                        ? h('button', { className: 'ng-btn sm', onClick: () => H.openNativeSession(ctx, activeSub?.sessionId || head.sessionId) }, '进会话 ↗')
+                      !head.simulated && (activeSub ? (NeigeClient.buildSubagentSessionTarget?.(activeSub, head) || activeSub.sessionId) : head.sessionId)
+                        ? h('button', {
+                          className: 'ng-btn sm',
+                          onClick: () => H.openNativeSession(
+                            ctx,
+                            activeSub
+                              ? (NeigeClient.buildSubagentSessionTarget?.(activeSub, head) || activeSub.sessionId)
+                              : head.sessionId,
+                          ),
+                        }, '进会话 ↗')
                         : null),
                     h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '任务指令'), h('div', { className: 'ng-dc' }, inspected.prompt || '—')),
                     h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '最新回执'), h('div', { className: `ng-dc${inspected.status === 'error' ? ' ng-err-text' : ''}` }, inspected.reply || inspected.errorDetail || '等待回执…'))))
@@ -396,16 +407,41 @@ NeigeClient.ProjectsView = function ProjectsView({ ctx, onSwitchToChat }) {
       h('div', { className: 'ng-grow' },
         h('div', { className: 'ng-row', style: { gap: 6 } },
           h('strong', { style: { fontSize: 13 } }, t.title),
-          h('span', { className: `ng-tag ${cls}` }, NG_TASK_STATUS[t.status] || t.status),
-          (t.tags || []).map((tag) => h('span', { key: tag, className: 'ng-proj-chip' }, `#${tag}`))),
+          h('span', { className: `ng-tag ${cls}` }, NG_TASK_STATUS[t.status] || t.status)),
+        h('div', { style: { marginTop: 4 } },
+          h(NeigeClient.QuickTagBar, {
+            tags: t.tags || [],
+            allTags,
+            disabled: busy,
+            onChange: (nextTags) => void act('task.update', { taskId: t.id, tags: nextTags }).catch(() => {}),
+          })),
         t.desc ? h('div', { className: 'ng-biz-desc', title: t.desc }, t.desc) : null,
         (t.dueDate || t.followUpAt || t.worktreeBranch || t.cwd) ? h('div', { className: 'ng-muted', style: { marginTop: 4, fontSize: 11 } },
           [t.cwd ? `目录 ${t.cwd}` : '', t.dueDate ? `截止 ${t.dueDate}` : '', t.followUpAt ? `回访 ${String(t.followUpAt).slice(0, 16).replace('T', ' ')}` : '', t.worktreeBranch ? `分支 ${t.worktreeBranch}` : ''].filter(Boolean).join(' · ')) : null),
       h('div', { className: 'ng-row', style: { flex: 'none', marginTop: 1 } },
         h('button', { className: 'ng-link', onClick: () => openEditor({ kind: 'task', id: t.id }) }, '编辑'),
-        t.status === 'todo' ? h('button', { className: 'ng-btn sm', disabled: busy, onClick: () => void act('task.dispatch', { taskId: t.id }).catch(() => {}) }, L.dispatch) : null,
+        t.status === 'todo' ? h(React.Fragment, null,
+          h('button', {
+            className: 'ng-btn primary sm',
+            disabled: busy,
+            onClick: () => {
+              void act('secretary.takeover', {
+                kind: 'task',
+                taskId: t.id,
+                mode: 'discuss_todo',
+                reason: '用户从项目页点选该待开工任务，请先简述范围、目录/分支与模型建议并请用户确认后再派发',
+              }).catch(() => {});
+              onSwitchToChat?.();
+            },
+          }, L.discussTodo),
+          h('button', {
+            className: 'ng-link',
+            disabled: busy,
+            title: '跳过秘书确认，直接派发给 Worker',
+            onClick: () => void act('task.dispatch', { taskId: t.id }).catch(() => {}),
+          }, L.directDispatch)) : null,
         t.status === 'running' && run?.sessionId && !run.simulated ? h('button', { className: 'ng-btn sm', onClick: () => H.openNativeSession(ctx, run.sessionId) }, '进会话 ↗') : null,
-        !['done', 'cancelled', 'running'].includes(t.status) ? h('button', { className: `ng-btn sm${inStack ? '' : ' primary'}`, disabled: busy, onClick: () => { void act('stack.pushTop', { kind: 'task', id: t.id }).catch(() => {}); onSwitchToChat?.(); } }, L.pushTop) : null));
+        !['done', 'cancelled', 'running', 'todo'].includes(t.status) ? h('button', { className: `ng-btn sm${inStack ? '' : ' primary'}`, disabled: busy, onClick: () => { void act('stack.pushTop', { kind: 'task', id: t.id }).catch(() => {}); onSwitchToChat?.(); } }, L.pushTop) : null));
   };
 
   if (allProjects.length === 0 && directTasksAll.length === 0) {
@@ -527,7 +563,14 @@ NeigeClient.ProjectsView = function ProjectsView({ ctx, onSwitchToChat }) {
               h('div', { className: 'ng-row', style: { gap: 6 } },
                 h('strong', null, `[需求] ${req.title}`),
                 h('span', { className: `ng-tag ${req.status === 'accepted' ? 'ok' : req.status === 'shaping' ? 'warn' : 'run'}` }, NG_REQ_STATUS[req.status] || req.status)),
-              h('div', { className: 'ng-muted', style: { marginTop: 2 } }, `${req.outcome || ''}${req.dueDate ? ` · 截止 ${req.dueDate}` : ''}`)),
+              h('div', { style: { marginTop: 5 } },
+                h(NeigeClient.QuickTagBar, {
+                  tags: req.tags || [],
+                  allTags,
+                  disabled: busy,
+                  onChange: (nextTags) => void act('requirement.update', { requirementId: req.id, tags: nextTags }).catch(() => {}),
+                })),
+              h('div', { className: 'ng-muted', style: { marginTop: 4 } }, `${req.outcome || ''}${req.dueDate ? ` · 截止 ${req.dueDate}` : ''}`)),
             h('div', { className: 'ng-row' },
               h('button', { className: 'ng-link', onClick: () => openEditor({ kind: 'requirement', id: req.id }) }, '编辑'),
               h('button', { className: 'ng-link', onClick: () => openEditor({ kind: 'task', projectId: sel.id, requirementId: req.id }) }, '＋ 子任务'),
@@ -662,19 +705,34 @@ NeigeClient.SecretaryConversation = function SecretaryConversation({ renderFacto
  */
 NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot, ctx }) {
   const {
-    snapshot, secretarySessionId, secretaryLoading, secretaryError,
-    act, refresh, ensureSecretary, clearCachedSecretary, openCleanup, openSettings,
+    snapshot, secretarySessionId, secretarySessionRef, secretaryBusy, secretaryLoading, secretaryError,
+    previewTabs, previewOpen, togglePreviewDock, closePreviewDock,
+    act, refresh, ensureSecretary, openCleanup, openSettings,
   } = NeigeClient.useNeige();
   const [view, setView] = useState('chat');
-  const [sessionRef, setSessionRef] = useState(null);
   const [selectedActorKey, setSelectedActorKey] = useState(null);
+  const [selectedSubId, setSelectedSubId] = useState(null);
   const [workerSessionRef, setWorkerSessionRef] = useState(null);
+  const [pixelPrefs, setPixelPrefs] = useState(() => NeigeClient.loadPixelPrefs());
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try { return typeof localStorage !== 'undefined' && localStorage.getItem('neige:railCollapsed:v1') === '1'; } catch { return false; }
   });
-  const retainHealRef = React.useRef('');
+
+  const updatePixelPrefs = (next) => {
+    setPixelPrefs(next);
+    NeigeClient.savePixelPrefs(next);
+  };
 
   const toggleRail = () => {
+    // 若右侧预览栏正打开，点待办栈按钮时自动收起预览并展开待办栈，避免双右栏挤压对话区。
+    if (previewOpen && (previewTabs || []).length > 0) {
+      closePreviewDock();
+      if (railCollapsed) {
+        setRailCollapsed(false);
+        try { if (typeof localStorage !== 'undefined') localStorage.setItem('neige:railCollapsed:v1', '0'); } catch { /* 忽略 */ }
+      }
+      return;
+    }
     setRailCollapsed((prev) => {
       const next = !prev;
       try { if (typeof localStorage !== 'undefined') localStorage.setItem('neige:railCollapsed:v1', next ? '1' : '0'); } catch { /* 忽略 */ }
@@ -692,64 +750,61 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
   const L = NeigeClient.copy(persona);
   const sessions = ctx?.sessions || ctx?.get?.('sessions');
 
-  // 1. 进入主面板时自动 ensure 专属秘书会话。
+  // 1. 进入主面板时若尚无秘书会话 ID，自动 ensure 专属秘书会话；
+  //    实际 sessions.retain 生命周期由 NeigeClient.store 在插件级常驻保活，切出再切进零重载秒开。
   useEffect(() => {
     if (!secretarySessionId && !secretaryLoading && !secretaryError) {
       void ensureSecretary(false).catch(() => {});
     }
   }, [secretarySessionId, secretaryLoading, secretaryError]);
 
-  // 2. 通过 DSH 原生 sessions.retain 绑定该会话引用；缓存旧 sessionId 失效时自动清缓存并重连一次。
-  useEffect(() => {
-    if (!secretarySessionId || !sessions || typeof sessions.retain !== 'function') {
-      setSessionRef(null);
-      return;
-    }
-    const ac = new AbortController();
-    let ref = null;
-    const healStaleSession = () => {
-      if (retainHealRef.current === secretarySessionId) return;
-      retainHealRef.current = secretarySessionId;
-      clearCachedSecretary();
-      void ensureSecretary(false).catch(() => {});
-    };
-    try {
-      ref = sessions.retain(secretarySessionId, { source: 'neigeWorkbench', signal: ac.signal });
-      setSessionRef(ref);
-      if (ref && typeof ref.ready?.catch === 'function') {
-        ref.ready.catch(() => { if (!ac.signal.aborted) healStaleSession(); });
-      }
-    } catch {
-      setSessionRef(null);
-      healStaleSession();
-    }
-    return () => {
-      ac.abort();
-      try { ref?.release?.(); } catch { /* 忽略释放异常 */ }
-    };
-  }, [secretarySessionId, sessions]);
+  const sessionRef = secretarySessionRef;
 
-  // 2.1 方案 A：根据点击选中的像素小人，按需 retain 其真实 Worker 原生会话引用，切回主秘书时自动释放。
+  // 2.1 方案 A：根据点击选中的像素 Worker 或其下级子代理，按需 retain 真实原生会话（子代理走 SubagentAddress），切回主秘书时自动释放。
   const pixelActors = useMemo(() => NeigeClient.derivePixelActors(snapshot).actors, [snapshot]);
   const selectedActor = useMemo(
     () => (selectedActorKey ? pixelActors.find((a) => a.key === selectedActorKey) || null : null),
     [selectedActorKey, pixelActors],
   );
-  const workerSid = selectedActor && !selectedActor.simulated ? selectedActor.sessionId : null;
+  const selectedSub = useMemo(() => {
+    if (!selectedActor || !selectedSubId) return null;
+    const pool = selectedActor.allSubs || selectedActor.subs || [];
+    return pool.find((s) => s.id === selectedSubId) || null;
+  }, [selectedActor, selectedSubId]);
+  const selectedSubKey = selectedActor && selectedSub ? `${selectedActor.key}:${selectedSub.id}` : null;
+  const activeSessionTarget = useMemo(() => {
+    if (selectedSub) {
+      return NeigeClient.buildSubagentSessionTarget
+        ? NeigeClient.buildSubagentSessionTarget(selectedSub, selectedActor?.run)
+        : null;
+    }
+    return selectedActor && !selectedActor.simulated ? selectedActor.sessionId : null;
+  }, [selectedActor, selectedSub]);
+  const workerSid = typeof activeSessionTarget === 'string'
+    ? activeSessionTarget
+    : (activeSessionTarget?.childSessionId || null);
+  const activeSessionKey = typeof activeSessionTarget === 'string'
+    ? `wk:${activeSessionTarget}`
+    : (activeSessionTarget ? `sub:${activeSessionTarget.parentSessionId}:${activeSessionTarget.childSessionId}:${activeSessionTarget.mode}` : null);
 
   useEffect(() => {
-    if (selectedActorKey && !selectedActor) setSelectedActorKey(null);
-  }, [selectedActorKey, selectedActor]);
+    if (selectedActorKey && !selectedActor) {
+      setSelectedActorKey(null);
+      setSelectedSubId(null);
+    } else if (selectedSubId && selectedActor && !selectedSub) {
+      setSelectedSubId(null);
+    }
+  }, [selectedActorKey, selectedActor, selectedSubId, selectedSub]);
 
   useEffect(() => {
-    if (!workerSid || !sessions || typeof sessions.retain !== 'function') {
+    if (!activeSessionKey || !activeSessionTarget || !sessions || typeof sessions.retain !== 'function') {
       setWorkerSessionRef(null);
       return;
     }
     const ac = new AbortController();
     let ref = null;
     try {
-      ref = sessions.retain(workerSid, { source: 'neigeWorkerInspect', signal: ac.signal });
+      ref = sessions.retain(activeSessionTarget, { source: 'neigeWorkerInspect', signal: ac.signal });
       setWorkerSessionRef(ref);
     } catch {
       setWorkerSessionRef(null);
@@ -758,23 +813,61 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
       ac.abort();
       try { ref?.release?.(); } catch { /* 忽略释放异常 */ }
     };
-  }, [workerSid, sessions]);
+  }, [activeSessionKey, sessions]);
 
-  // 2.2 Esc 快捷键从 Worker 原地会话一键返回主秘书会话（不干扰弹窗）。
+  // 2.2 Esc 快捷键分层返回：正在查看子代理时先退回上级 Worker，在 Worker 时退回主秘书会话（不干扰弹窗）。
   useEffect(() => {
     if (!selectedActorKey) return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape' && !NeigeClient.store.getState()?.modalState) {
-        setSelectedActorKey(null);
+        if (selectedSubId) setSelectedSubId(null);
+        else setSelectedActorKey(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedActorKey]);
+  }, [selectedActorKey, selectedSubId]);
 
   const m = snapshot?.metrics || {};
   const fleetBadge = m.errorCount > 0 ? `异常 ${m.errorCount}` : (m.runningCount > 0 ? String(m.runningCount) : null);
   const timeBadge = (m.overdueCount || 0) + (m.followUpCount || 0);
+  const secAttention = snapshot?.secretary?.attention || null;
+  const pixelEnabled = snapshot?.settings?.pixelWorld !== false;
+  const isPixelView = view === 'pixel' && pixelEnabled;
+  const isChatOrPixel = view === 'chat' || isPixelView;
+  const activeWorkerInPixel = isPixelView ? selectedActor : null;
+  const { themeId: pixelChatThemeId, customVars: pixelChatVars } = isPixelView
+    ? NeigeClient.resolvePixelChatTheme(pixelPrefs, persona)
+    : { themeId: 'host', customVars: {} };
+
+  useEffect(() => {
+    if (view === 'pixel' && !pixelEnabled) setView('chat');
+  }, [view, pixelEnabled]);
+
+  // 秘书有待定夺/反问提醒时同步浏览器标签页前缀，消警自动恢复。
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const base = document.title.replace(/^\[(?:待定夺|待圣裁|有事商量|有事启奏)\]\s*/, '');
+    if (secAttention) {
+      const prefix = secAttention.kind === 'question' ? L.attentionQuestion : L.attentionPing;
+      document.title = `[${prefix}] ${base}`;
+    } else if (document.title !== base) {
+      document.title = base;
+    }
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.title = document.title.replace(/^\[(?:待定夺|待圣裁|有事商量|有事启奏)\]\s*/, '');
+      }
+    };
+  }, [secAttention?.id, secAttention?.kind, L.attentionQuestion, L.attentionPing]);
+
+  const stageClass = isPixelView ? 'ng-stage is-pixel-immersive' : 'ng-stage';
+  const showAttentionBanner = Boolean(secAttention) && (view !== 'chat' && !(isPixelView && !activeWorkerInPixel));
+  const jumpToSecretary = () => {
+    setSelectedSubId(null);
+    setSelectedActorKey(null);
+    if (view !== 'chat' && !isPixelView) setView('chat');
+  };
 
   return h('div', { className: 'ng-root ng-shell', 'data-ng-persona': persona },
     h('header', { className: 'ng-topbar' },
@@ -782,7 +875,15 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
         h(NeigeClient.SealIcon, { persona, size: 20 }),
         h('span', { className: 'ng-brand-name' }, L.office)),
       h('nav', { className: 'ng-tabs', 'aria-label': '工作台视图' },
-        h('button', { className: `ng-tab${view === 'chat' ? ' active' : ''}`, onClick: () => switchView('chat') }, L.tabChat),
+        h('button', { className: `ng-tab${view === 'chat' ? ' active' : ''}`, onClick: () => switchView('chat') },
+          L.tabChat,
+          secAttention ? h('span', {
+            className: `ng-tab-cnt ng-attn-pulse${secAttention.kind === 'question' || secAttention.gesture === 'urgent' ? ' err' : ' warn'}`,
+            title: secAttention.message,
+          }, secAttention.kind === 'question' ? L.attentionQuestion : L.attentionPing) : null),
+        pixelEnabled ? h('button', { className: `ng-tab${isPixelView ? ' active' : ''}`, onClick: () => switchView('pixel') },
+          L.tabPixel,
+          pixelActors.length > 0 ? h('span', { className: `ng-tab-cnt${m.errorCount > 0 ? ' err' : ''}` }, pixelActors.length) : null) : null,
         h('button', { className: `ng-tab${view === 'fleet' ? ' active' : ''}`, onClick: () => switchView('fleet') },
           L.tabFleet,
           fleetBadge ? h('span', { className: `ng-tab-cnt${m.errorCount > 0 ? ' err' : ''}` }, fleetBadge) : null),
@@ -794,69 +895,118 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
           timeBadge > 0 ? h('span', { className: 'ng-tab-cnt' }, timeBadge) : null)),
       h('div', { className: 'ng-top-right' },
         h('span', { className: 'ng-summary' }, `${L.summaryPending} ${m.stackCount || 0} · ${L.summaryRunning} ${m.runningCount || 0}${m.errorCount > 0 ? ` · 异常 ${m.errorCount}` : ''}`),
+        (previewTabs || []).length > 0 ? h('button', {
+          className: `ng-btn sm${previewOpen ? ' primary' : ' ghost'}`,
+          title: previewOpen ? '收起右侧预览栏' : '展开右侧预览栏',
+          onClick: togglePreviewDock,
+        }, `预览 ${previewTabs.length}`) : null,
         h('button', {
           className: 'ng-icon-btn',
-          title: railCollapsed ? `展开${L.railTitle}` : `收起${L.railTitle}`,
-          'aria-label': railCollapsed ? `展开${L.railTitle}` : `收起${L.railTitle}`,
+          title: (railCollapsed || (previewOpen && (previewTabs || []).length > 0)) ? `展开${L.railTitle}` : `收起${L.railTitle}`,
+          'aria-label': (railCollapsed || (previewOpen && (previewTabs || []).length > 0)) ? `展开${L.railTitle}` : `收起${L.railTitle}`,
           onClick: toggleRail,
-        }, railCollapsed ? '⇤' : '⇥'),
+        }, (railCollapsed || (previewOpen && (previewTabs || []).length > 0)) ? '⇤' : '⇥'),
         h('button', { className: 'ng-icon-btn', title: L.cleanupTitle, 'aria-label': L.cleanupTitle, onClick: () => openCleanup({ scope: 'all' }) },
           h(NeigeClient.ArchiveIcon, { size: 15 })),
         h('button', { className: 'ng-icon-btn', title: L.settingsTitle, 'aria-label': L.settingsTitle, onClick: () => openSettings() },
           h(NeigeClient.SettingsIcon, { persona, size: 15 })))),
 
     h(NeigeClient.P0Banner, { snapshot, act }),
+    h(NeigeClient.AttentionBanner, { snapshot, act, visible: showAttentionBanner, onGoChat: jumpToSecretary }),
 
-    h('div', { className: `ng-body-grid${railCollapsed ? ' rail-collapsed' : ''}` },
-      h('section', { className: 'ng-stage' },
-        view === 'chat' && snapshot?.settings?.pixelWorld !== false
-          ? h(NeigeClient.PixelWorldDock, {
-            snapshot,
-            persona,
-            selectedKey: selectedActorKey,
-            onSelectMain: () => setSelectedActorKey(null),
-            onSelectActor: (actor) => setSelectedActorKey(actor.key),
-            onOpenSettings: () => openSettings(),
-            onOpenCleanup: () => openCleanup({ scope: 'all' }),
-          })
-          : null,
+    h('div', { className: 'ng-body-grid' },
+      h('section', { className: stageClass },
+        // 独立「像素厅 / 像素殿」专页：整块主区铺满 2.5D 等距活世界，没有任何生硬分屏割裂线！
+        isPixelView ? h(NeigeClient.PixelWorldStage, {
+          snapshot,
+          persona,
+          secretaryBusy,
+          prefs: pixelPrefs,
+          onChangePrefs: updatePixelPrefs,
+          selectedKey: selectedActorKey,
+          selectedSubKey,
+          onSelectMain: () => {
+            setSelectedSubId(null);
+            setSelectedActorKey(null);
+            if (secAttention && secAttention.kind !== 'question') {
+              void act('secretary.ackAttention', {}, { silent: true, skipVersion: true }).catch(() => {});
+            }
+          },
+          onSelectActor: (actor) => {
+            setSelectedSubId(null);
+            setSelectedActorKey(actor.key);
+          },
+          onSelectSubagent: (subHit) => {
+            if (!subHit?.parentKey || !subHit?.id) return;
+            setSelectedActorKey(subHit.parentKey);
+            setSelectedSubId(subHit.id);
+          },
+          onOpenSettings: () => openSettings(),
+          onOpenCleanup: () => openCleanup({ scope: 'all' }),
+        }) : null,
 
-        // 主秘书原生会话槽始终保活（草稿、滚动与流式输出不丢）；点中 Worker 时仅用 data-hidden 隐藏。
-        h('div', { className: 'ng-chat-host', 'data-hidden': (view !== 'chat' || Boolean(selectedActor)) ? 'true' : 'false' },
-          sessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
-            ? h(SessionProvider, { session: sessionRef }, renderSlot('neige.conversation', {}))
-            : h('div', { className: 'ng-empty-box', style: { margin: 'auto' } },
-              secretaryError
-                ? h(React.Fragment, null,
-                  h('span', { className: 'ng-err-text' }, `会话初始化失败：${secretaryError}`),
-                  h('button', { className: 'ng-btn primary sm', onClick: () => void ensureSecretary(false).catch(() => {}) }, '重试'))
-                : h('span', { className: 'ng-muted' }, L.connecting))),
+        // 原生对话容器：在普通「对话」页 100% 铺满；在「像素厅 / 像素殿」页化作同色温毛玻璃浮窗（右浮书案 / 底浮沉浸），主秘书会话单实例保活！
+        h('div', {
+          className: isPixelView ? `ng-px-chat-float dock-${pixelPrefs.dock || 'side'}` : 'ng-chat-host',
+          'data-hidden': !isChatOrPixel ? 'true' : 'false',
+          'data-px-theme': isPixelView ? pixelChatThemeId : undefined,
+          'data-px-frame': isPixelView ? pixelPrefs.frame : undefined,
+          style: isPixelView ? pixelChatVars : undefined,
+        },
+          h('div', { className: 'ng-chat-host', 'data-hidden': Boolean(activeWorkerInPixel) ? 'true' : 'false' },
+            sessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
+              ? h(SessionProvider, { session: sessionRef }, renderSlot('neige.conversation', {}))
+              : h('div', { className: 'ng-empty-box', style: { margin: 'auto' } },
+                secretaryError
+                  ? h(React.Fragment, null,
+                    h('span', { className: 'ng-err-text' }, `会话初始化失败：${secretaryError}`),
+                    h('button', { className: 'ng-btn primary sm', onClick: () => void ensureSecretary(false).catch(() => {}) }, '重试'))
+                  : h('span', { className: 'ng-muted' }, L.connecting))),
 
-        // 方案 A：点中小人后原地展开 36px 内阁条 + 该 Worker 的完整 DSH 原生会话（无真实 sessionId 时平滑降级展示摘要）。
-        view === 'chat' && selectedActor ? h('div', { className: 'ng-worker-host' },
-          h(NeigeClient.WorkerInlineStrip, {
-            snapshot,
-            actor: selectedActor,
-            persona,
-            ctx,
-            onBackToSecretary: () => setSelectedActorKey(null),
-          }),
-          workerSessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
-            ? h('div', { className: 'ng-chat-host', key: workerSid },
-              h(SessionProvider, { session: workerSessionRef }, renderSlot('neige.worker.conversation', {})))
-            : h('div', { className: 'ng-view-scroll' },
-              h('div', { className: 'ng-card', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
-                h('div', { className: 'ng-muted' }, selectedActor.simulated
-                  ? '演示模拟任务（无真实后端会话）；在真实派发任务上点击小人即可直接嵌入完整 DSH 原生会话与输入框。'
-                  : '该任务尚未建立原生会话或正在初始化连接…'),
-                selectedActor.run?.prompt ? h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '派单指令'), h('div', { className: 'ng-dc' }, selectedActor.run.prompt)) : null,
-                selectedActor.run?.reply ? h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '最新进展'), h('div', { className: 'ng-dc' }, selectedActor.run.reply)) : null))) : null,
+          // 方案 A：点中 Worker 或下级子代理小人后，在浮窗内原地切换为内阁状态条 + 完整 DSH 原生会话
+          activeWorkerInPixel ? h('div', { className: 'ng-worker-host' },
+            h(NeigeClient.WorkerInlineStrip, {
+              snapshot,
+              actor: activeWorkerInPixel,
+              subagent: selectedSub,
+              persona,
+              ctx,
+              onBackToSecretary: () => { setSelectedSubId(null); setSelectedActorKey(null); },
+              onBackToWorker: () => setSelectedSubId(null),
+              onSelectSubagent: (sub) => setSelectedSubId(sub?.id || null),
+            }),
+            workerSessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
+              ? h('div', { className: 'ng-chat-host', key: activeSessionKey || workerSid },
+                h(SessionProvider, { session: workerSessionRef }, renderSlot('neige.worker.conversation', {})))
+              : h('div', { className: 'ng-view-scroll' },
+                h('div', { className: 'ng-card', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+                  h('div', { className: 'ng-muted' }, selectedSub
+                    ? (activeWorkerInPixel.simulated
+                      ? '演示模拟子代理（无真实后端会话）；在真实派发的子代理上点击即可直接嵌入完整 DSH 原生会话。'
+                      : (selectedSub.mode === 'external'
+                        ? '该子代理为外部执行器，无本地可挂载会话。'
+                        : '该子代理尚未建立本地会话或正在初始化连接…'))
+                    : (activeWorkerInPixel.simulated
+                      ? '演示模拟任务（无真实后端会话）；在真实派发任务上点击小人即可直接嵌入完整 DSH 原生会话与输入框。'
+                      : '该任务尚未建立原生会话或正在初始化连接…')),
+                  (selectedSub ? (selectedSub.prompt || selectedSub.label) : activeWorkerInPixel.run?.prompt)
+                    ? h('div', { className: 'ng-dbox' },
+                      h('div', { className: 'ng-dh' }, selectedSub ? '子代理任务' : '派单指令'),
+                      h('div', { className: 'ng-dc' }, selectedSub ? (selectedSub.prompt || selectedSub.label) : activeWorkerInPixel.run.prompt))
+                    : null,
+                  (selectedSub ? selectedSub.reply : activeWorkerInPixel.run?.reply)
+                    ? h('div', { className: 'ng-dbox' },
+                      h('div', { className: 'ng-dh' }, '最新进展'),
+                      h('div', { className: 'ng-dc' }, selectedSub ? selectedSub.reply : activeWorkerInPixel.run.reply))
+                    : null))) : null),
 
         view === 'fleet' ? h('div', { className: 'ng-view-scroll' }, h(NeigeClient.FleetView, { ctx, onSwitchToChat: () => setView('chat') })) : null,
         view === 'projects' ? h('div', { className: 'ng-view-scroll' }, h(NeigeClient.ProjectsView, { ctx, onSwitchToChat: () => setView('chat') })) : null,
         view === 'time' ? h('div', { className: 'ng-view-scroll' }, h(NeigeClient.TimeView, { onSwitchToChat: () => setView('chat') })) : null),
 
-      railCollapsed ? null : h(NeigeClient.StackRightRail, { ctx, onCollapse: toggleRail })));
+      (previewOpen && (previewTabs || []).length > 0)
+        ? h(NeigeClient.PreviewDockPanel, null)
+        : (railCollapsed ? null : h(NeigeClient.StackRightRail, { ctx, onCollapse: toggleRail, onSwitchToChat: jumpToSecretary }))));
 };
 
 /**
@@ -1248,7 +1398,7 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
           disabled: busy,
           onChange: (e) => void act('settings.update', { pixelWorld: e.target.checked }).catch(() => {}),
         }),
-        h('span', null, '开启对话页顶部「像素皇宫 / 像素公司」实时伴随舞台（点小人原地切换原生会话，可随时收起）'))),
+        h('span', null, '启用独立「像素殿 / 像素厅」专页标签（1:1 像素沙盘 + 可二次调色的原生对话区）'))),
 
     mpDraft ? h('div', { className: 'ng-set-card' },
       editingStrat ? h(React.Fragment, null,

@@ -9,6 +9,7 @@ NeigeClient.COPY = {
     office: '御书房',
     secretary: '首辅',
     tabChat: '议事',
+    tabPixel: '像素殿',
     tabFleet: '办差',
     tabProjects: '项目',
     tabTime: '时限',
@@ -17,8 +18,17 @@ NeigeClient.COPY = {
     cleanupTitle: '清案归档',
     settingsTitle: '御书房规制',
     railTitle: '待批案头',
+    railTabPending: '待批',
+    railTabBacklog: '待开办',
     railSearch: '搜索案头事项…',
-    railEmpty: '案头清净，暂无待批事项',
+    railBacklogSearch: '搜索待开办差事…',
+    railEmpty: '案头清净，暂无待批事项（可歇息）',
+    railBacklogEmpty: '暂无待开办差事',
+    discussTodo: '呈首辅商议',
+    discussNext: '商议下一项',
+    directDispatch: '直派',
+    attentionQuestion: '待圣裁',
+    attentionPing: '有事启奏',
     topBadge: '案头 #1',
     laterTitle: '留中暂放',
     laterEmpty: '暂无留中事项',
@@ -54,6 +64,7 @@ NeigeClient.COPY = {
     office: '总经办',
     secretary: '秘书',
     tabChat: '对话',
+    tabPixel: '像素厅',
     tabFleet: '编队',
     tabProjects: '项目',
     tabTime: '日程',
@@ -62,8 +73,17 @@ NeigeClient.COPY = {
     cleanupTitle: '归档与清理',
     settingsTitle: '总经办设置',
     railTitle: '待办栈',
+    railTabPending: '待处理',
+    railTabBacklog: '待开工',
     railSearch: '搜索待办栈…',
-    railEmpty: '当前无待办事项',
+    railBacklogSearch: '搜索待开工任务…',
+    railEmpty: '当前无待处理项（可安心休息）',
+    railBacklogEmpty: '暂无待开工任务',
+    discussTodo: '交秘书聊',
+    discussNext: '聊下一项',
+    directDispatch: '直派',
+    attentionQuestion: '待定夺',
+    attentionPing: '有事商量',
     topBadge: '栈顶 #1',
     laterTitle: '稍后再看',
     laterEmpty: '暂无暂放项',
@@ -121,7 +141,13 @@ NeigeClient.store = (() => {
     busy: false,
     toast: null,
     modalState: null,
+    previewTabs: [],
+    activePreviewId: null,
+    previewOpen: false,
+    previewFullscreen: false,
     secretarySessionId: readCachedSecretaryId(),
+    secretarySessionRef: null,
+    secretaryBusy: false,
     secretaryLoading: false,
     secretaryError: null,
   };
@@ -130,6 +156,13 @@ NeigeClient.store = (() => {
   let started = false;
   let ensureInflight = null;
   let toastTimer = null;
+  let hostSessions = null;
+  let retainedSid = null;
+  let retainedRef = null;
+  let retainAbort = null;
+  let sessionsListUnsub = null;
+  let sessionSnapUnsub = null;
+  let healedSid = '';
 
   function emit() {
     [...listeners].forEach((fn) => { try { fn(); } catch { /* 隔离单组件异常 */ } });
@@ -160,34 +193,158 @@ NeigeClient.store = (() => {
       return;
     }
     const patch = { snapshot: data, loading: false, error: null };
+    let sidChanged = false;
     if (data?.secretary && 'sessionId' in data.secretary) {
       const serverSid = data.secretary.sessionId || null;
       if (serverSid !== state.secretarySessionId) {
         patch.secretarySessionId = serverSid;
         writeCachedSecretaryId(serverSid);
+        sidChanged = true;
       }
     }
     setState(patch);
+    if (sidChanged || !retainedRef) syncSecretaryRetention();
+  }
+
+  /** 同步推导主秘书当前是否正在思考/执行回合（综合 SessionFace.running、pendingSubmissions 与 sessions.list）。 */
+  function syncSecretaryBusy() {
+    let busyNow = false;
+    try {
+      const s = retainedRef?.binding?.session?.getSnapshot?.();
+      if (s && (s.running || (Array.isArray(s.pendingSubmissions) && s.pendingSubmissions.length > 0))) {
+        busyNow = true;
+      }
+    } catch { /* ref 尚未就绪或已释放时回退列表态 */ }
+    if (!busyNow && state.secretarySessionId && hostSessions) {
+      const row = hostSessions.list?.getSnapshot?.()?.byId?.[state.secretarySessionId];
+      if (row?.running) busyNow = true;
+    }
+    if (busyNow !== state.secretaryBusy) {
+      setState({ secretaryBusy: busyNow });
+    }
+  }
+
+  function releaseSecretaryRetention() {
+    if (sessionSnapUnsub) {
+      try { sessionSnapUnsub(); } catch { /* 忽略 */ }
+      sessionSnapUnsub = null;
+    }
+    if (retainAbort) {
+      try { retainAbort.abort(); } catch { /* 忽略 */ }
+      retainAbort = null;
+    }
+    if (retainedRef) {
+      try { retainedRef.release?.(); } catch { /* 忽略 */ }
+      retainedRef = null;
+    }
+    retainedSid = null;
+    if (state.secretarySessionRef !== null || state.secretaryBusy) {
+      setState({ secretarySessionRef: null, secretaryBusy: false });
+    }
+  }
+
+  /**
+   * 仅当确认 DSH 会话目录已拉取完毕仍无该 ID、或底层打开报错时，才清缓存并重连一次；
+   * 目录尚在 pending 加载中绝不误判为失效，等 list 到达后自动触发 retain。
+   */
+  function healStaleSecretary(sid) {
+    if (!sid || healedSid === sid) return;
+    healedSid = sid;
+    releaseSecretaryRetention();
+    writeCachedSecretaryId(null);
+    setState({ secretarySessionId: null, secretaryError: null });
+    void ensureSecretary(false).catch(() => {});
+  }
+
+  /**
+   * 插件级常驻保活秘书会话引用：
+   * 1. 切出再切进总经办/御书房面板时不再 release/重拉历史，直接毫秒复用已保留的 SessionReference；
+   * 2. 目录还在 pending 且尚未包含目标 sessionId 时先静候列表回调，避免把“目录未到”误判成“会话失效”。
+   */
+  function syncSecretaryRetention() {
+    const sid = state.secretarySessionId;
+    if (!sid || !hostSessions || typeof hostSessions.retain !== 'function') {
+      if (retainedRef) releaseSecretaryRetention();
+      return;
+    }
+    if (retainedRef && retainedSid === sid) return;
+    const listSnap = hostSessions.list?.getSnapshot?.();
+    const hasInList = Boolean(listSnap?.byId?.[sid]);
+    const listReady = listSnap?.phase === 'ready';
+    if (listSnap && !hasInList && !listReady) {
+      // DSH 客户端会话目录仍在首屏拉取中，暂缓 retain，等 sessions.list 订阅通知后再挂载。
+      return;
+    }
+    releaseSecretaryRetention();
+    const ac = new AbortController();
+    retainAbort = ac;
+    try {
+      const ref = hostSessions.retain(sid, { source: 'neigeWorkbench', signal: ac.signal });
+      retainedSid = sid;
+      retainedRef = ref;
+      setState({ secretarySessionRef: ref });
+      try {
+        const sessFace = ref?.binding?.session;
+        if (typeof sessFace?.subscribe === 'function') {
+          sessionSnapUnsub = sessFace.subscribe(() => syncSecretaryBusy());
+        }
+      } catch { /* 忽略不支持 subscribe 的桩对象 */ }
+      syncSecretaryBusy();
+      if (ref && typeof ref.ready?.catch === 'function') {
+        ref.ready.catch(() => {
+          if (!ac.signal.aborted && retainedRef === ref) healStaleSecretary(sid);
+        });
+      }
+    } catch {
+      if (listReady) {
+        healStaleSecretary(sid);
+      }
+    }
+  }
+
+  /** 绑定 DSH 客户端 sessions 服务并开启目录订阅与预热保活（由 entry.js 在插件生命周期内调用）。 */
+  function attachSessions(sessionsSvc) {
+    if (sessionsListUnsub) {
+      try { sessionsListUnsub(); } catch { /* 忽略 */ }
+      sessionsListUnsub = null;
+    }
+    hostSessions = sessionsSvc || null;
+    if (!hostSessions) {
+      releaseSecretaryRetention();
+      return;
+    }
+    if (typeof hostSessions.list?.subscribe === 'function') {
+      sessionsListUnsub = hostSessions.list.subscribe(() => {
+        syncSecretaryRetention();
+        syncSecretaryBusy();
+      });
+    }
+    syncSecretaryRetention();
+    syncSecretaryBusy();
   }
 
   function clearCachedSecretary() {
+    releaseSecretaryRetention();
     writeCachedSecretaryId(null);
     setState({ secretarySessionId: null, secretaryError: null });
   }
 
   function connectEvents() {
-    if (eventSource || typeof EventSource === 'undefined') return;
+    if (!started || eventSource || typeof EventSource === 'undefined') return;
     try {
       const es = new EventSource('/api/neige/events');
       eventSource = es;
       es.addEventListener('snapshot', (ev) => {
+        if (!started) return;
         try { applySnapshot(JSON.parse(ev.data)); } catch { /* 忽略畸形帧 */ }
       });
       es.onerror = () => {
         try { es.close(); } catch { /* 忽略 */ }
         if (eventSource === es) eventSource = null;
         clearTimeout(reconnectTimer);
+        if (!started) return;
         reconnectTimer = setTimeout(() => {
+          if (!started) return;
           void fetchSnapshot().then(applySnapshot).catch(() => {});
           connectEvents();
         }, 2500);
@@ -195,16 +352,43 @@ NeigeClient.store = (() => {
     } catch { /* 离线兜底 */ }
   }
 
+  /**
+   * 停止共享 store：关闭 SSE 长连接并清理重连/Toast 定时器（插件热重载卸载时调用，杜绝连接泄露）。
+   * @returns {void}
+   */
+  function stop() {
+    // 1. 置停机标志，阻止任何在途回调重新建连。
+    started = false;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    clearTimeout(toastTimer);
+    toastTimer = null;
+    // 2. 主动关闭 EventSource、取消会话目录订阅并释放常驻秘书会话引用。
+    if (eventSource) {
+      try { eventSource.close(); } catch { /* 忽略关闭异常 */ }
+      eventSource = null;
+    }
+    if (sessionsListUnsub) {
+      try { sessionsListUnsub(); } catch { /* 忽略 */ }
+      sessionsListUnsub = null;
+    }
+    hostSessions = null;
+    releaseSecretaryRetention();
+  }
+
   async function start() {
     if (started) return;
     started = true;
     setState({ loading: true, error: null });
     try {
-      applySnapshot(await fetchSnapshot());
+      const snap = await fetchSnapshot();
+      if (!started) return;
+      applySnapshot(snap);
     } catch (err) {
+      if (!started) return;
       setState({ loading: false, error: String(err?.message || err) });
     } finally {
-      connectEvents();
+      if (started) connectEvents();
     }
   }
 
@@ -239,6 +423,12 @@ NeigeClient.store = (() => {
         writeCachedSecretaryId(sid);
         if (json.snapshot) applySnapshot(json.snapshot);
         setState({ secretarySessionId: sid, secretaryLoading: false, secretaryError: null });
+        if (sid && hostSessions && !hostSessions.list?.getSnapshot?.()?.byId?.[sid] && typeof hostSessions.refresh === 'function') {
+          // 新建或刚恢复的秘书会话若尚未进客户端目录，主动拉一次 list 以便立即 retain。
+          void Promise.resolve(hostSessions.refresh()).then(() => syncSecretaryRetention()).catch(() => {});
+        } else {
+          syncSecretaryRetention();
+        }
         if (reset) showToast('已开启新的专属会话');
         return json.data;
       } catch (err) {
@@ -290,6 +480,82 @@ NeigeClient.store = (() => {
     return state.snapshot?.settings?.persona === 'chairman' ? '总经办' : '御书房';
   }
 
+  /** 从资源地址推导默认显示文件名。 */
+  function previewNameOf(address) {
+    const clean = String(address || '').split(/[?#]/)[0];
+    const seg = clean.slice(clean.lastIndexOf('/') + 1);
+    try { return decodeURIComponent(seg) || '文件预览'; } catch { return seg || '文件预览'; }
+  }
+
+  /**
+   * 在内阁右侧分栏打开（或激活已有）文件预览标签页。
+   * @param {{address:string,line?:number}} spec 预览目标地址与可选行号。
+   * @returns {void}
+   */
+  function openPreview(spec) {
+    const address = String(spec?.address || '').trim();
+    if (!address) return;
+    const line = Number.isFinite(Number(spec?.line)) ? Number(spec.line) : null;
+    const existing = state.previewTabs.find((t) => t.address === address);
+    if (existing) {
+      const nextTabs = state.previewTabs.map((t) => (t.id === existing.id
+        ? { ...t, line, navSeq: (t.navSeq || 0) + 1 }
+        : t));
+      setState({ previewTabs: nextTabs, activePreviewId: existing.id, previewOpen: true });
+      return;
+    }
+    const id = `pv:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 6)}`;
+    const tab = { id, address, name: previewNameOf(address), line, reloadTick: 0, navSeq: 1 };
+    setState({
+      previewTabs: [...state.previewTabs, tab],
+      activePreviewId: id,
+      previewOpen: true,
+    });
+  }
+
+  function selectPreviewTab(id) {
+    if (!state.previewTabs.some((t) => t.id === id)) return;
+    setState({ activePreviewId: id, previewOpen: true });
+  }
+
+  function closePreviewTab(id) {
+    const idx = state.previewTabs.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    const nextTabs = state.previewTabs.filter((t) => t.id !== id);
+    if (nextTabs.length === 0) {
+      setState({ previewTabs: [], activePreviewId: null, previewOpen: false, previewFullscreen: false });
+      return;
+    }
+    const nextActive = state.activePreviewId === id
+      ? (nextTabs[Math.min(idx, nextTabs.length - 1)]?.id || nextTabs[0].id)
+      : state.activePreviewId;
+    setState({ previewTabs: nextTabs, activePreviewId: nextActive });
+  }
+
+  function closePreviewDock() {
+    setState({ previewOpen: false, previewFullscreen: false });
+  }
+
+  function togglePreviewDock() {
+    if (state.previewTabs.length === 0) return;
+    if (state.previewOpen) setState({ previewOpen: false, previewFullscreen: false });
+    else setState({ previewOpen: true, activePreviewId: state.activePreviewId || state.previewTabs[0].id });
+  }
+
+  function togglePreviewFullscreen() {
+    if (!state.previewOpen) return;
+    setState({ previewFullscreen: !state.previewFullscreen });
+  }
+
+  function reloadPreviewTab(id) {
+    const targetId = id || state.activePreviewId;
+    if (!targetId) return;
+    const nextTabs = state.previewTabs.map((t) => (t.id === targetId
+      ? { ...t, reloadTick: (t.reloadTick || 0) + 1 }
+      : t));
+    setState({ previewTabs: nextTabs });
+  }
+
   function openEditor(spec) { setState({ modalState: { kind: 'editor', spec } }); }
   function openCleanup(spec) { setState({ modalState: { kind: 'cleanup', spec } }); }
   function openSettings() { setState({ modalState: { kind: 'settings' } }); }
@@ -298,8 +564,9 @@ NeigeClient.store = (() => {
   function getState() { return state; }
 
   return {
-    subscribe, getState, start, refresh, act, ensureSecretary, clearCachedSecretary, officeName,
+    subscribe, getState, start, stop, refresh, act, ensureSecretary, clearCachedSecretary, attachSessions, officeName,
     toast: showToast, openEditor, openCleanup, openSettings, closeModal,
+    openPreview, selectPreviewTab, closePreviewTab, closePreviewDock, togglePreviewDock, togglePreviewFullscreen, reloadPreviewTab,
   };
 })();
 
@@ -323,5 +590,12 @@ NeigeClient.useNeige = function useNeige() {
     openCleanup: NeigeClient.store.openCleanup,
     openSettings: NeigeClient.store.openSettings,
     closeModal: NeigeClient.store.closeModal,
+    openPreview: NeigeClient.store.openPreview,
+    selectPreviewTab: NeigeClient.store.selectPreviewTab,
+    closePreviewTab: NeigeClient.store.closePreviewTab,
+    closePreviewDock: NeigeClient.store.closePreviewDock,
+    togglePreviewDock: NeigeClient.store.togglePreviewDock,
+    togglePreviewFullscreen: NeigeClient.store.togglePreviewFullscreen,
+    reloadPreviewTab: NeigeClient.store.reloadPreviewTab,
   };
 };

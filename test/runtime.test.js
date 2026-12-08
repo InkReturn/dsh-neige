@@ -131,7 +131,7 @@ async function createRuntime(options = {}) {
   const filePath = path.join(os.tmpdir(), `neige-runtime-${randomUUID()}.json`);
   const store = createLedgerStore(filePath, { initialState: options.state ?? createEmptyState() });
   await store.load();
-  const workerManager = createWorkerManager(ctx, store);
+  const workerManager = createWorkerManager(ctx, store, { notifier: options.notifier });
   const cleanup = async () => {
     await workerManager.dispose();
     await store.dispose();
@@ -490,7 +490,7 @@ test('Worker 正常 turn/end(completed) 自动收口为 completed 并把热遥�
   assert.equal(runtime.store.getState().runs[0].reply, '调研完成，已输出结论');
 });
 
-test('分情况反向通知引擎：空闲合批唤醒 / 任务中递纸条 / 弹窗静默 / 交接协同立即唤醒 / 人工交互解除冷却', async t => {
+test('分情况反向通知引擎：空闲及时合批唤醒 / 任务中递纸条 / 弹窗静默 / 冷却到期自动补发 / 人工交互不丢积压', async t => {
   const runtime = await createRuntime({ manualDelivery: true });
   t.after(runtime.cleanup);
   const followups = [];
@@ -510,7 +510,7 @@ test('分情况反向通知引擎：空闲合批唤醒 / 任务中递纸条 / �
       return null;
     },
   };
-  const notifier = createSecretaryNotifier(fakeCtx, runtime.store, { getInfo: () => ({ sessionId: 'sec-1' }) }, { debounceMs: 20, cooldownMs: 5000 });
+  const notifier = createSecretaryNotifier(fakeCtx, runtime.store, { getInfo: () => ({ sessionId: 'sec-1' }) }, { debounceMs: 20, cooldownMs: 120 });
   t.after(() => notifier.dispose());
 
   // 1. 首辅正在弹窗等待用户选择 → 完全静默不冲掉弹窗。
@@ -529,28 +529,35 @@ test('分情况反向通知引擎：空闲合批唤醒 / 任务中递纸条 / �
   assert.equal(injects.length, 1);
   assert.equal(followups.length, 0);
 
-  // 3. 首辅空闲（idle）+ 仍有其它 Worker 在跑 → 普通完赛暂等全批，串联交接(handoff)或跨Worker协同(coordination)立即唤醒。
+  // 3. 首辅空闲（idle）+ 仍有其它 Worker 在跑 → 先完赛的 completed 不再被死等扣押，经防抖立即送达。
   secAgent.status = 'idle';
   await runtime.store.mutate(s => {
     s.runs.push({ id: 'r-busy', taskId: 't-busy', status: 'running', simulated: false });
     return { ok: true };
   });
-  notifier.notify({ kind: 'completed', taskId: 't2', title: '普通任务', summary: '已完赛' });
-  await new Promise(r => setTimeout(r, 40));
-  assert.equal(followups.length, 0, '同批仍有运行中 Worker 时普通完赛不单独刷屏');
-
-  notifier.notify({ kind: 'coordination', taskId: 't-be', title: '后端接口', summary: '新字段已就绪，请通知前端 Worker 对接' });
+  notifier.notify({ kind: 'completed', taskId: 't2', title: '先完赛任务', summary: '已完赛' });
   await waitFor(() => followups.length === 1);
-  assert.match(followups[0].content[0].text, /请求跨Worker协同/);
+  assert.match(followups[0].content[0].text, /先完赛任务/);
 
-  // 4. 未读冷却内，普通异常不会连环震动；用户回消息解除未读态后恢复立即通知。
-  notifier.notify({ kind: 'error', taskId: 't3', title: '任务C', summary: '429 限流' });
-  await new Promise(r => setTimeout(r, 40));
-  assert.equal(followups.length, 1, '未读冷却窗内不重复发第 2 条');
-
-  notifier.markUserInteracted('real-user-msg-1');
-  notifier.notify({ kind: 'error', taskId: 't3', title: '任务C', summary: '429 限流' });
+  // 4. 未读冷却内：decision（待拍板）与 coordination（跨Worker协同）跳过冷却立即送达，绝不扣押。
+  notifier.notify({ kind: 'decision', taskId: 't-dec', title: '生图方案选择', summary: '三通道失败需定夺' });
   await waitFor(() => followups.length === 2);
+  assert.match(followups[1].content[0].text, /生图方案选择/);
+
+  // 5. 未读冷却内：普通 error 先暂缓不立刻刷屏，但在冷却期满后自动重排定时器补发（绝不永久烂在队列里）。
+  notifier.notify({ kind: 'error', taskId: 't3', title: '任务C', summary: '429 限流' });
+  await new Promise(r => setTimeout(r, 35));
+  assert.equal(followups.length, 2, '未读冷却窗内先暂缓不立刻发');
+  await waitFor(() => followups.length === 3, 600);
+  assert.match(followups[2].content[0].text, /任务C/);
+
+  // 6. 未读冷却内用户发消息：只解除冷却，绝不清空尚未送达的 pendingEvents，并自动补发。
+  notifier.notify({ kind: 'completed', taskId: 't4', title: '未送达任务D', summary: '待补发结论' });
+  await new Promise(r => setTimeout(r, 35));
+  assert.equal(followups.length, 3, '冷却期内先留在队列中');
+  notifier.markUserInteracted('real-user-msg-1');
+  await waitFor(() => followups.length === 4, 600);
+  assert.match(followups[3].content[0].text, /未送达任务D/);
 });
 
 test('reconcileOnStartup 自动收口已完工 Run 并为存活 Worker 补挂监听', async t => {
@@ -1057,4 +1064,227 @@ test('规则多中转顺位容灾：预检不可用自动跳顺位 + 运行中�
   cur = runtime.store.getState().runs.find(r => r.id === run.id);
   assert.equal(cur.requestedModel.provider, 'relay-d', '规则链耗尽后应自动切到策略兜底 relay-d');
   assert.equal(cur.requestedModel.model, 'qwen4-max');
+});
+
+test('已完赛 Worker 续跑后续回合（turn 2）正常结束时仍主动通知首辅，不静默丢报', async (t) => {
+  const notified = [];
+  const runtime = await createRuntime({
+    manualDelivery: true,
+    notifier: { notify(ev) { notified.push(ev); } },
+  });
+  t.after(runtime.cleanup);
+  const { task } = await seedTask(runtime.store);
+
+  const dispatched = await runtime.store.mutate(s => applyAction(s, 'task.dispatch', { taskId: task.id }));
+  await runtime.workerManager.executeSideEffect(dispatched.result.sideEffect);
+  const run = runtime.store.getState().runs[0];
+
+  // 第 1 回合正常结束 -> 触发第 1 次 completed 通知。
+  runtime.host.emitSession(run.sessionId, 'turn/start', { turn: 1 });
+  runtime.host.emitSession(run.sessionId, 'assistant/message', {
+    turn: 1,
+    message: { content: '第一轮结论：H5 服务已拉起', source: { provider: 'p', model: 'm' } },
+  });
+  runtime.host.emitSession(run.sessionId, 'turn/end', { turn: 1, reason: { kind: 'completed' } });
+  await waitFor(() => notified.length === 1);
+  assert.equal(notified[0].kind, 'completed');
+  assert.match(notified[0].summary, /第一轮结论/);
+
+  // 即使任务已被标为 done、Run 已是 completed，该 Worker 后续被唤醒执行第 2 回合（如 dev server 异常修复）完赛后仍应主动汇报首辅。
+  await runtime.store.mutate(s => applyAction(s, 'task.update', { taskId: task.id, status: 'done' }));
+  runtime.host.emitSession(run.sessionId, 'turn/start', { turn: 2 });
+  runtime.host.emitSession(run.sessionId, 'assistant/message', {
+    turn: 2,
+    message: { content: '第二轮结论：EBUSY 崩溃已根治，服务恢复稳定', source: { provider: 'p', model: 'm' } },
+  });
+  runtime.host.emitSession(run.sessionId, 'turn/end', { turn: 2, reason: { kind: 'completed' } });
+  await waitFor(() => notified.length === 2);
+  assert.equal(notified[1].kind, 'completed');
+  assert.match(notified[1].summary, /EBUSY 崩溃已根治/);
+  // 且不把已结项任务重新改成 review 骚扰待办栈。
+  assert.equal(runtime.store.getState().tasks.find(x => x.id === task.id).status, 'done');
+});
+
+test('额度报错导致旧命令标 failed 后，原地换模续跑必须作废旧 failed 命令并移出待办栈（绝不残留指令未送达）', async (t) => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const { task } = await seedTask(runtime.store);
+
+  // 1. 派发并绑定 messageId，随后在 turn 1 因 402 额度耗尽触发 turn/end(error)，旧 dispatch 命令被标 failed 入栈。
+  const dispatched = await runtime.store.mutate(s => applyAction(s, 'task.dispatch', { taskId: task.id }));
+  const side = await runtime.workerManager.executeSideEffect(dispatched.result.sideEffect);
+  const run = runtime.store.getState().runs[0];
+  runtime.host.emitSession(run.sessionId, 'turn/start', { turn: 1 });
+  runtime.host.emitSession(run.sessionId, 'user/message', { turn: 1, id: side.messageId });
+  runtime.host.emitSession(run.sessionId, 'turn/end', {
+    turn: 1,
+    reason: { kind: 'error', error: { code: '402', message: 'quota exhausted' } },
+  });
+  await waitFor(() => runtime.store.getState().commands[0].deliveryStatus === 'failed');
+  assert.ok(runtime.store.getState().stackOrder.some(ref => ref.id === task.id), '报错时应在待办栈中');
+
+  // 2. 原地切换模型续跑 -> 旧 failed 命令应被作废为 cancelled，任务恢复 running 且移出待办栈，不再残留「指令未送达」。
+  const sw = await runtime.workerManager.switchRunModel({
+    runId: run.id,
+    modelOverride: { provider: 'mock-provider', model: 'Mock-Model', effort: 'max' },
+    resume: true,
+  });
+  assert.equal(sw.ok, true);
+  assert.equal(sw.resumed, true);
+  const after = runtime.store.getState();
+  assert.equal(after.tasks.find(x => x.id === task.id).status, 'running');
+  assert.equal(after.commands[0].deliveryStatus, 'cancelled', '原地换模续跑后旧 failed 命令必须作废');
+  assert.equal(after.stackOrder.some(ref => ref.id === task.id), false, '恢复运行的任务不得继续留在待办栈显示指令未送达');
+});
+
+test('neige_ping_user 轻量呼叫提醒 + ask_user_question 优先合成 + 人工消息/ackAttention 自动消警 + discuss_todo 商议开工', async (t) => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const { task } = await seedTask(runtime.store);
+
+  const followups = [];
+  let openQuestions = [];
+  const secSession = {
+    id: 'sec-ping-1',
+    projections: { get: (k) => (k === 'userQuestions' ? { active: openQuestions } : null) },
+  };
+  const secAgent = {
+    id: 'sec-ping-1',
+    status: 'idle',
+    session: secSession,
+    followup: (msg) => followups.push(msg),
+    inject: () => {},
+  };
+  const origAgentsGet = runtime.ctx.get('agents').get.bind(runtime.ctx.get('agents'));
+  runtime.ctx.get('agents').get = (id) => (id === 'sec-ping-1' ? { agent: secAgent } : origAgentsGet(id));
+  const secMgr = { getInfo: () => ({ sessionId: 'sec-ping-1', workspacePath: '', defaultWorkspacePath: '', ledgerPath: '' }), isSecretarySession: (id) => id === 'sec-ping-1' };
+  const notifier = createSecretaryNotifier(runtime.ctx, runtime.store, secMgr, { debounceMs: 20, cooldownMs: 100 });
+  t.after(() => notifier.dispose());
+
+  let attnEvents = 0;
+  const unsubAttn = notifier.onAttentionChange(() => { attnEvents += 1; });
+  t.after(unsubAttn);
+
+  // 1. 秘书调用 neige_ping_user -> 写入 attention 并通知订阅方，API 快照可见
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx, secMgr, notifier);
+  const pingTool = tools.find(item => item.name === 'neige_ping_user');
+  assert.ok(pingTool, '必须注册 neige_ping_user 工具');
+  const pingRes = await pingTool.execute({ message: '开物求索这 5 条先开哪项？', gesture: 'jump' }, { agent: secAgent });
+  assert.equal(pingRes.ok, true);
+  assert.equal(notifier.getAttention().gesture, 'jump');
+  assert.equal(notifier.getAttention().message, '开物求索这 5 条先开哪项？');
+  assert.equal(attnEvents, 1);
+
+  // 2. 当首辅挂着原生 ask_user_question 时，getAttention 优先返回 kind='question' 强提醒
+  openQuestions = [{ questions: [{ question: '是否先切到新分支再动手？' }] }];
+  const qAttn = notifier.getAttention();
+  assert.equal(qAttn.kind, 'question');
+  assert.equal(qAttn.gesture, 'urgent');
+  assert.match(qAttn.message, /是否先切到新分支/);
+  openQuestions = [];
+
+  // 3. HTTP API：快照携带 secretary.attention；调用 secretary.ackAttention 清空；discuss_todo 唤醒首辅商议而非直接派发
+  const routes = new Map();
+  const scope = {
+    connection: { requestRejection: () => undefined },
+    webServer: { register: def => { routes.set(def.path, def); return () => routes.delete(def.path); } },
+    get: name => runtime.ctx.get(name),
+  };
+  const disposeApi = registerNeigeApi(scope, runtime.store, runtime.workerManager, secMgr, notifier);
+  t.after(disposeApi);
+
+  const callApi = async (method, routePath, bodyObj) => {
+    const req = new EventEmitter();
+    req.method = method;
+    req.url = routePath;
+    if (bodyObj !== undefined) {
+      process.nextTick(() => { req.emit('data', JSON.stringify(bodyObj)); req.emit('end'); });
+    }
+    const res = new EventEmitter();
+    res.writeHead = status => { res.status = status; };
+    res.end = text => { res.body = text ? JSON.parse(text) : null; res.writableEnded = true; };
+    await routes.get(routePath).handler(req, res);
+    return res;
+  };
+
+  const snap1 = await callApi('GET', '/api/neige/snapshot');
+  assert.equal(snap1.status, 200);
+  assert.equal(snap1.body.data.secretary.attention.gesture, 'jump');
+
+  const ackRes = await callApi('POST', '/api/neige/action', { action: 'secretary.ackAttention', args: {} });
+  assert.equal(ackRes.status, 200);
+  assert.equal(notifier.getAttention(), null);
+  assert.equal(ackRes.body.snapshot.secretary.attention, null);
+
+  // 4. 再次 ping 后收到真实用户消息自动消警
+  notifier.pingUser({ message: '请确认方案', gesture: 'wave' });
+  assert.ok(notifier.getAttention());
+  notifier.markUserInteracted('real-user-msg-99');
+  assert.equal(notifier.getAttention(), null);
+
+  // 5. 待开工任务走 secretary.takeover(mode='discuss_todo') -> 唤醒秘书先聊，不直接创建 Run
+  const discRes = await callApi('POST', '/api/neige/action', {
+    action: 'secretary.takeover',
+    args: { kind: 'task', taskId: task.id, mode: 'discuss_todo' },
+  });
+  assert.equal(discRes.status, 200);
+  assert.equal(discRes.body.ok, true);
+  assert.equal(followups.length, 1);
+  assert.match(followups[0].content[0].text, /不要未经确认直接派发/);
+  assert.equal(runtime.store.getState().runs.length, 0, '交秘书聊绝不能绕过确认直接创建 Worker Run');
+});
+
+test('Worker 子代理观测：适配 DSH 0.2.2 SubagentDescendantListEntry（实时查 agents 状态）+ cachedOnly 后台刷新推 SSE', async (t) => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const { task } = await seedTask(runtime.store);
+  const dispatched = await runtime.store.mutate(s => applyAction(s, 'task.dispatch', { taskId: task.id }));
+  await runtime.workerManager.executeSideEffect(dispatched.result.sideEffect);
+  const run = runtime.store.getState().runs[0];
+
+  // 1. 模拟 DSH 0.2.2 listDescendants 真实返回结构（无 status 字段，含 diagnostic 行 + path/label）
+  let childStatus = 'running';
+  const origAgentsGet = runtime.ctx.get('agents').get.bind(runtime.ctx.get('agents'));
+  runtime.ctx.get('agents').get = (id) => {
+    if (id === 'child-sess-1') return { agent: { id: 'child-sess-1', status: childStatus } };
+    if (id === 'child-sess-2') return { agent: { id: 'child-sess-2', status: 'idle' } };
+    return origAgentsGet(id);
+  };
+  const origCtxGet = runtime.ctx.get.bind(runtime.ctx);
+  runtime.ctx.get = (name) => {
+    if (name === 'subagents') {
+      return {
+        listDescendants: async () => [
+          { id: 'child-sess-1', path: 'reviewer', label: '代码审阅子代理', mode: 'continuable', parentId: run.sessionId, depth: 1 },
+          { id: 'child-sess-2', path: 'agent-2', label: '已完成子代理', mode: 'continuable', parentId: run.sessionId, depth: 1 },
+          { kind: 'diagnostic', id: 'broken-3', reason: 'unavailable', parentId: run.sessionId, depth: 1 },
+        ],
+      };
+    }
+    return origCtxGet(name);
+  };
+
+  // 2. 即使通过 SSE cachedOnly:true 首次拉取，也应自动触发非阻塞后台刷新并推送 telemetry 变更事件
+  let telemetryPushes = 0;
+  const unsub = runtime.workerManager.onTelemetryChange(() => { telemetryPushes += 1; });
+  t.after(unsub);
+
+  await runtime.workerManager.enrichSnapshot(runtime.store.getSnapshot(), { cachedOnly: true });
+  await waitFor(() => telemetryPushes >= 1, 500);
+  const afterPush = await runtime.workerManager.enrichSnapshot(runtime.store.getSnapshot(), { cachedOnly: true });
+  const enrichedRun = afterPush.runs.find(r => r.id === run.id);
+  assert.equal(enrichedRun.subagents.length, 2, '应过滤 diagnostic 条目并保留 2 个真实子代理');
+  assert.equal(enrichedRun.subagents[0].name, 'reviewer');
+  assert.equal(enrichedRun.subagents[0].label, '代码审阅子代理');
+  assert.equal(enrichedRun.subagents[0].prompt, '代码审阅子代理');
+  assert.equal(enrichedRun.subagents[0].parentId, run.sessionId);
+  assert.equal(enrichedRun.subagents[0].mode, 'continuable');
+  assert.equal(enrichedRun.subagents[0].status, 'running');
+  assert.equal(enrichedRun.subagents[1].name, 'agent-2');
+  assert.equal(enrichedRun.subagents[1].status, 'done', 'idle 子代理不得误标为 running');
+
+  // 3. 子代理结束时再次采样应更新为 done
+  childStatus = 'idle';
+  const fresh = await runtime.workerManager.enrichSnapshot(runtime.store.getSnapshot());
+  assert.equal(fresh.runs.find(r => r.id === run.id).subagents[0].status, 'running', '5s TTL 内命中缓存');
 });

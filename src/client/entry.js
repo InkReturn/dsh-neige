@@ -11,12 +11,65 @@ NeigeClient.plugin = {
     NeigeClient._ctx = ctx;
     NeigeClient._uiWorkspace = null;
 
-    // 0. 可选捕获 uiWorkspace 服务（Cordis 中未显式 inject 的服务直接读 ctx.uiWorkspace 会抛错）。
+    // 0. 可选捕获 uiWorkspace 与 sidebarRight 服务（Cordis 中未显式 inject 的服务直接读会抛错）。
+    //    在主面板处于 neige-panel 时，DSH 的 rightbar 会故意卸载 session surface（activePanelId !== null），
+    //    导致内嵌原生会话里点击文件卡片/文件链接/外部链接调用 sidebarRight.openResource/openTab 时抛
+    //    "sidebarRight: no session surface is mounted"。此处做安全兜底包装：
+    //    - 普通对话页（activePanelId === null，sidebarRight.mounted 有值）100% 透传原方法零改动；
+    //    - 仅当原调用报 "no session surface is mounted" 时，接管并打开内阁原生内联预览器（HTML 沙箱/图片/PDF/代码/文本）或新标签页。
     try {
       ctx.inject(['uiWorkspace'], (services) => {
         NeigeClient._uiWorkspace = services?.uiWorkspace ?? services ?? null;
       });
     } catch { /* 无工作区服务时降级 */ }
+
+    try {
+      ctx.inject(['sidebarRight'], (services) => {
+        const sr = services?.sidebarRight;
+        if (!sr || typeof sr.openResource !== 'function') return;
+        const origOpenResource = sr.openResource.bind(sr);
+        const origOpenTab = typeof sr.openTab === 'function' ? sr.openTab.bind(sr) : null;
+        const isSurfaceUnmounted = (err) => String(err?.message || err || '').includes('no session surface is mounted');
+
+        sr.openResource = function patchedOpenResource(address, options) {
+          try {
+            return origOpenResource(address, options);
+          } catch (err) {
+            if (!isSurfaceUnmounted(err)) throw err;
+            const addr = String(address || '');
+            if (addr.startsWith('dsh-resource://file/')) {
+              NeigeClient.store.openPreview({ address: addr, line: options?.params?.line });
+              return undefined;
+            }
+            NeigeClient.store.toast(`当前面板暂不支持该资源预览：${addr.slice(0, 60)}`);
+            return undefined;
+          }
+        };
+
+        if (origOpenTab) {
+          sr.openTab = function patchedOpenTab(kind, options) {
+            try {
+              return origOpenTab(kind, options);
+            } catch (err) {
+              if (!isSurfaceUnmounted(err)) throw err;
+              if (kind === 'browser' && options?.params?.url) {
+                window.open(options.params.url, '_blank', 'noopener,noreferrer');
+                return undefined;
+              }
+              NeigeClient.store.toast('请切回原生对话页使用右侧工具栏');
+              return undefined;
+            }
+          };
+        }
+
+        services.effect(() => () => {
+          try {
+            sr.openResource = origOpenResource;
+            if (origOpenTab) sr.openTab = origOpenTab;
+          } catch { /* 忽略恢复异常 */ }
+        }, '@local/dsh-neige:sidebar-right-fallback');
+      });
+    } catch { /* 宿主未注册 sidebarRight 时静默跳过 */ }
 
     // 1. 注入唯一前缀样式表。
     ctx.effect(() => {
@@ -27,8 +80,12 @@ NeigeClient.plugin = {
       return () => style.remove();
     }, '@local/dsh-neige:styles');
 
-    // 2. 启动共享 store，并根据 persona 动态同步左侧栏与设置页标题（御书房 / 总经办）。
-    void NeigeClient.store.start();
+    // 2. 启动共享 store 与插件级常驻秘书会话保活（热重载/卸载时自动关闭 SSE 并释放会话引用）。
+    ctx.effect(() => {
+      NeigeClient.store.attachSessions(ctx.sessions || ctx.get?.('sessions') || null);
+      void NeigeClient.store.start();
+      return () => NeigeClient.store.stop();
+    }, '@local/dsh-neige:store');
 
     let lastOffice = NeigeClient.store.officeName();
     let disposeSidebar = null;
@@ -43,7 +100,7 @@ NeigeClient.plugin = {
         id: 'neige-panel',
         order: 25,
         label: () => NeigeClient.store.officeName(),
-      }, (props) => h(NeigeClient.SealIcon, { persona: NeigeClient.store.getState()?.snapshot?.settings?.persona || 'emperor', size: props.size || 18 })));
+      }, (props) => h(NeigeClient.SidebarSealBadge, { size: props.size || 18 })));
 
       if (disposeSettings) { try { disposeSettings(); } catch { /* 忽略 */ } }
       disposeSettings = ctx.slots.inject('settings.section', () => ctx.slots.register({

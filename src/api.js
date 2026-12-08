@@ -17,6 +17,127 @@ import { validateSecretaryHome } from './secretary.js';
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ICON_PATH = path.join(PACKAGE_ROOT, 'icon.png');
+const PIXEL_ASSETS_DIR = path.join(PACKAGE_ROOT, 'assets', 'pixel');
+const PIXEL_ASSET_WHITELIST = {
+  'modern-chars-anim.png': 'image/png',
+  'modern-chars-extra.png': 'image/png',
+  'modern-secretary-full.png': 'image/png',
+  'modern-cat-full.png': 'image/png',
+  'modern-props.png': 'image/png',
+  'modern-tiles.jpg': 'image/jpeg',
+  'emperor-chars-anim.png': 'image/png',
+  'emperor-chars-extra.png': 'image/png',
+  'emperor-secretary-full.png': 'image/png',
+  'emperor-cat-full.png': 'image/png',
+  'emperor-props.png': 'image/png',
+  'emperor-tiles.jpg': 'image/jpeg',
+  'secretary-ol-heisi-full.png': 'image/png',
+  'secretary-whale-full.png': 'image/png',
+};
+const PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
+const PREVIEW_MIME_MAP = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.pdf': 'application/pdf',
+  '.md': 'text/markdown; charset=utf-8',
+  '.markdown': 'text/markdown; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.ts': 'text/plain; charset=utf-8',
+  '.tsx': 'text/plain; charset=utf-8',
+  '.jsx': 'text/plain; charset=utf-8',
+  '.yml': 'text/plain; charset=utf-8',
+  '.yaml': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.log': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
+};
+
+/**
+ * 解析 DSH `dsh-resource://file/...` 资源地址为 sessionId 与路径。
+ * @param {string} address 原始资源地址字符串。
+ * @returns {{scope:'session',sessionId:string,filePath:string}|{scope:'absolute',filePath:string}|null} 解析结果或 null。
+ */
+function parseDshFileAddress(address) {
+  // 1. 校验协议前缀并剥离 query/hash。
+  const prefix = 'dsh-resource://file/';
+  if (typeof address !== 'string' || !address.startsWith(prefix)) return null;
+  const end = address.search(/[?#]/);
+  const body = address.slice(prefix.length, end === -1 ? undefined : end);
+  const parts = body.split('/');
+  const kind = parts[0];
+  try {
+    // 2. session 作用域：dsh-resource://file/session/<sessionId>/<path...>
+    if (kind === 'session') {
+      const sid = parts[1];
+      const segs = parts.slice(2);
+      if (!sid || segs.length === 0) return null;
+      return {
+        scope: 'session',
+        sessionId: decodeURIComponent(sid),
+        filePath: segs.map(decodeURIComponent).join('/'),
+      };
+    }
+    // 3. absolute 作用域：dsh-resource://file/absolute/<path...>
+    if (kind === 'absolute') {
+      const rest = parts.slice(1);
+      if (rest.length === 0) return null;
+      const unc = rest[0] === '' && rest.length > 1;
+      const segs = (unc ? rest.slice(1) : rest).map(decodeURIComponent);
+      if (!segs[0]) return null;
+      const fp = unc
+        ? `//${segs.join('/')}`
+        : (/^[A-Za-z]:$/.test(segs[0]) ? segs.join('/') : `/${segs.join('/')}`);
+      return { scope: 'absolute', filePath: fp };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * 将解析后的文件地址定位到本机真实绝对路径（支持 session 相对路径、Windows/POSIX 绝对路径）。
+ * @param {object} scope Cordis scope（用于读取 session 的工作区 cwd）。
+ * @param {object} parsed parseDshFileAddress 返回的解析对象。
+ * @param {object|null} secretaryManager 专属秘书管理器（兜底秘书工作区路径）。
+ * @returns {Promise<string|null>} 规范化后的本机绝对路径，无法解析返回 null。
+ */
+async function resolvePreviewFilePath(scope, parsed, secretaryManager) {
+  if (!parsed?.filePath) return null;
+  const raw = parsed.filePath;
+  // 1. 若已是绝对路径（Windows 盘符或 POSIX / 开头），直接规范化。
+  if (/^[A-Za-z]:[\\/]/.test(raw) || raw.startsWith('//') || (process.platform !== 'win32' && raw.startsWith('/'))) {
+    return path.resolve(raw);
+  }
+  // 2. session 作用域下的相对路径：优先查 live session header.cwd，再查持久化 stat，最后兜底秘书工作区。
+  let cwd = '';
+  if (parsed.scope === 'session' && parsed.sessionId) {
+    try {
+      const sessionsSvc = scope.get?.('sessions') ?? scope.sessions;
+      const live = sessionsSvc?.get?.(parsed.sessionId);
+      cwd = live?.header?.cwd || live?.cwd || '';
+      if (!cwd) {
+        const persisted = await scope.get?.('sessionPersistence')?.stat?.(parsed.sessionId);
+        cwd = persisted?.header?.cwd || '';
+      }
+    } catch { /* 忽略查询异常，继续兜底 */ }
+    if (!cwd && secretaryManager?.getWorkspacePath) {
+      cwd = secretaryManager.getWorkspacePath();
+    }
+  }
+  if (!cwd) return null;
+  return path.resolve(cwd, raw);
+}
 
 /**
  * 写入带安全响应头的 JSON 响应。
@@ -75,6 +196,7 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
   let lastSsePushAt = 0;
   let sseUnsubscribe = null;
   let telemetryUnsubscribe = null;
+  let attentionUnsubscribe = null;
   const SSE_MIN_INTERVAL_MS = 1000;
 
   /**
@@ -111,11 +233,15 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
     ]);
     const hostWorkspaces = rawHostWorkspaces.filter(w => !secretaryManager?.isNeigeWorkspace?.(w?.path));
     const telemetry = await workerManager.enrichSnapshot(base, opts);
-    const secretary = secretaryManager?.getInfo?.() ?? {
+    const secretaryBase = secretaryManager?.getInfo?.() ?? {
       sessionId: null,
       workspacePath: '',
       defaultWorkspacePath: '',
       ledgerPath: store.filePath || '',
+    };
+    const secretary = {
+      ...secretaryBase,
+      attention: notifier?.getAttention?.() ?? null,
     };
     return { ...telemetry, hostWorkspaces, modelCatalog, secretary };
   };
@@ -167,6 +293,7 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
 
   sseUnsubscribe = store.subscribe(() => { scheduleBroadcast(); });
   telemetryUnsubscribe = workerManager?.onTelemetryChange?.(() => { scheduleBroadcast(); }) ?? null;
+  attentionUnsubscribe = notifier?.onAttentionChange?.(() => { scheduleBroadcast(); }) ?? null;
 
   for (const definition of [
     {
@@ -188,6 +315,89 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
         }
       },
     },
+    ...Object.entries(PIXEL_ASSET_WHITELIST).map(([fileName, contentType]) => ({
+      kind: 'exact',
+      path: `/api/neige/assets/pixel/${fileName}`,
+      async handler(req, res) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); res.end(); return; }
+        try {
+          const filePath = path.join(PIXEL_ASSETS_DIR, fileName);
+          const stat = await fs.promises.stat(filePath);
+          const etag = `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+          if (req.headers['if-none-match'] === etag) {
+            res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+            res.end();
+            return;
+          }
+          const buf = req.method === 'HEAD' ? null : await fs.promises.readFile(filePath);
+          res.writeHead(200, {
+            'Content-Type': contentType,
+            'Content-Length': String(stat.size),
+            ETag: etag,
+            'Cache-Control': 'no-cache',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(buf ?? undefined);
+        } catch {
+          res.writeHead(404);
+          res.end();
+        }
+      },
+    })),
+    {
+      kind: 'exact',
+      path: '/api/neige/preview',
+      async handler(req, res) {
+        const rejection = scope.connection.requestRejection(req);
+        if (rejection !== undefined) { res.writeHead(rejection); res.end(); return; }
+        if (req.method !== 'GET') { res.writeHead(405, { Allow: 'GET' }); res.end(); return; }
+        try {
+          const url = new URL(req.url || '/', 'http://127.0.0.1');
+          const address = url.searchParams.get('address') || '';
+          const rawPath = url.searchParams.get('path') || '';
+          const mode = url.searchParams.get('mode') || 'raw';
+          const parsed = address ? parseDshFileAddress(address) : (rawPath ? { scope: 'absolute', filePath: rawPath } : null);
+          const absPath = await resolvePreviewFilePath(scope, parsed, secretaryManager);
+          if (!absPath) { writeJson(res, 400, { ok: false, error: '无法解析预览文件路径' }); return; }
+          const lstat = await fs.promises.lstat(absPath).catch(() => null);
+          if (!lstat) { writeJson(res, 404, { ok: false, error: `文件不存在：${absPath}` }); return; }
+          if (lstat.isSymbolicLink() || !lstat.isFile()) {
+            writeJson(res, 400, { ok: false, error: '仅支持预览普通文件' }); return;
+          }
+          if (lstat.size > PREVIEW_MAX_BYTES) {
+            writeJson(res, 413, { ok: false, error: `文件超过预览上限（${Math.round(PREVIEW_MAX_BYTES / 1024 / 1024)}MB）` }); return;
+          }
+          const ext = path.extname(absPath).toLowerCase();
+          const mime = PREVIEW_MIME_MAP[ext] || 'application/octet-stream';
+          const buf = await fs.promises.readFile(absPath);
+          if (mode === 'meta') {
+            const isText = mime.startsWith('text/') || mime === 'application/json' || mime === 'application/xml' || mime === 'image/svg+xml' || !buf.includes(0);
+            writeJson(res, 200, {
+              ok: true,
+              data: {
+                name: path.basename(absPath),
+                absolutePath: absPath,
+                ext,
+                mime,
+                bytes: lstat.size,
+                isText,
+                text: isText ? buf.toString('utf8') : null,
+              },
+            });
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Content-Length': String(buf.length),
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(buf);
+        } catch (error) {
+          writeJson(res, 500, { ok: false, error: String(error?.message ?? error) });
+        }
+      },
+    },
     {
       kind: 'exact',
       path: '/api/neige/snapshot',
@@ -196,7 +406,10 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
         if (rejection !== undefined) { res.writeHead(rejection); res.end(); return; }
         if (req.method !== 'GET') { res.writeHead(405, { Allow: 'GET' }); res.end(); return; }
         try {
-          const data = await buildSnapshot();
+          // 默认复用遥测缓存毫秒返回，过期遥测由 enrichSnapshot 后台刷新并通过 SSE 补推；支持 ?fresh=1 强制同步采样。
+          const url = new URL(req.url || '/', 'http://127.0.0.1');
+          const fresh = url.searchParams.get('fresh') === '1';
+          const data = await buildSnapshot({ cachedOnly: !fresh });
           writeJson(res, 200, { ok: true, data });
         } catch (error) {
           writeJson(res, 500, { ok: false, error: String(error?.message ?? error) });
@@ -227,10 +440,11 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
         if (!secretaryManager) { writeJson(res, 503, { ok: false, error: '专属秘书管理器未就绪' }); return; }
         try {
           const body = await readJsonBody(req);
-          const data = await secretaryManager.ensureSecretary({ reset: body.reset === true });
-          // 极速返回 sessionId 与缓存快照，不阻塞在异步遥测采样上，确保切入御书房秒开对话。
-          const snapshot = await buildSnapshot({ cachedOnly: true });
-          writeJson(res, 200, { ok: true, data, snapshot });
+          const reset = body.reset === true;
+          const data = await secretaryManager.ensureSecretary({ reset });
+          // 常规 ensure 仅返回轻量会话定位信息（不重传全量快照）；仅在 reset=true 或显式请求 includeSnapshot 时附带快照。
+          const snapshot = (reset || body.includeSnapshot === true) ? await buildSnapshot({ cachedOnly: true }) : undefined;
+          writeJson(res, 200, snapshot ? { ok: true, data, snapshot } : { ok: true, data });
         } catch (error) {
           writeJson(res, 400, { ok: false, error: String(error?.message ?? error) });
         }
@@ -249,6 +463,13 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
             writeJson(res, 400, { ok: false, error: '缺少 action' });
             return;
           }
+          // 0.0.1 清除秘书反问/呼叫提醒态（用户点「知道了」/「去回复」/点击像素殿秘书小人时触发）。
+          if (body.action === 'secretary.ackAttention') {
+            notifier?.clearAttention?.();
+            const snapshot = await buildSnapshot({ cachedOnly: true });
+            writeJson(res, 200, { ok: true, data: { cleared: true }, summary: '', snapshot });
+            return;
+          }
           // 0.0 一键转交首辅接手/推进待办栈事项（支持任务与需求，无需用户亲自点重派或翻会话）。
           if (body.action === 'secretary.takeover') {
             if (!notifier || typeof notifier.requestTakeover !== 'function') {
@@ -259,6 +480,7 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
             const state = store.getState();
             const isReq = args.kind === 'requirement' || Boolean(args.requirementId);
             const isAdvance = args.mode === 'advance';
+            const isDiscussTodo = args.mode === 'discuss_todo';
             if (isReq) {
               const reqId = args.requirementId || args.id;
               const req = state.requirements.find(r => r.id === reqId);
@@ -306,19 +528,19 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
             }
             const latestRun = [...state.runs].filter(r => r.taskId === task.id).sort((a, b) => (b.attempt || 1) - (a.attempt || 1))[0];
             const delivered = notifier.requestTakeover({
-              kind: isAdvance ? 'advance' : 'takeover',
+              kind: isDiscussTodo ? 'discuss_todo' : (isAdvance ? 'advance' : 'takeover'),
               entityKind: 'task',
               taskId: task.id,
               runId: latestRun?.id || null,
               title: task.title,
-              summary: args.reason || latestRun?.errorDetail || latestRun?.stepNote || (isAdvance ? '用户点选推进此项待办' : '用户要求首辅直接接手重新安排并推进'),
+              summary: args.reason || latestRun?.errorDetail || latestRun?.stepNote || (isDiscussTodo ? '用户点选该待开工任务，请先讨论范围、模型与分支建议并确认后再派发' : (isAdvance ? '用户点选推进此项待办' : '用户要求首辅直接接手重新安排并推进')),
             });
             const snapshot = await buildSnapshot({ cachedOnly: true });
             writeJson(res, 200, {
               ok: true,
               data: delivered,
               summary: delivered.delivered
-                ? (isAdvance ? `已请秘书推进「${task.title}」` : `已交给首辅接手处理「${task.title}」`)
+                ? (isDiscussTodo ? `已请秘书先聊「${task.title}」` : (isAdvance ? `已请秘书推进「${task.title}」` : `已交给首辅接手处理「${task.title}」`))
                 : `已登记待首辅接手「${task.title}」（${delivered.reason || '稍后自动送达'}）`,
               snapshot,
             });
@@ -380,6 +602,12 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
               error: okCount > 0 ? undefined : (results[0]?.error || '模型切换失败'),
               snapshot,
             });
+            return;
+          }
+          // 0.0.2 只读动作 cleanup.preview 直接在当前内存态计算，绝不写盘也不污染 idempotencyKeys 导致账本膨胀。
+          if (body.action === 'cleanup.preview') {
+            const result = applyAction(store.getState(), 'cleanup.preview', body.args ?? {});
+            writeJson(res, 200, { ok: true, data: result.data, summary: result.summary });
             return;
           }
           // 1. 若修改秘书中转工作区，先做安全路径校验，拒绝盘符根与 ~/.dsh。
@@ -455,6 +683,8 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
     sseUnsubscribe = null;
     try { telemetryUnsubscribe?.(); } catch { /* 忽略 */ }
     telemetryUnsubscribe = null;
+    try { attentionUnsubscribe?.(); } catch { /* 忽略 */ }
+    attentionUnsubscribe = null;
     for (const client of [...sseClients]) {
       clearInterval(client.heartbeat);
       client.closed = true;
