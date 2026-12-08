@@ -13,11 +13,9 @@ window.__ModuleLoader__.load({
     /* ===== src/client/styles.js ===== */
 /**
  * 御书房 / 总经办（@local/dsh-neige）样式表：
- * 100% 遵循 @deepseek-ai/dsh-client-ui-theme 全部官方契约：
- * - 零硬编码色值：所有表面/边框/交互态/按钮/卡片/弹窗/Toast/图表均消费 --dsw-alias-*、--dsw-specific-* 与 --dsw-elevation-*；
- * - 亮/暗切换及 dsh-skin-market 任意第三方皮肤自动 1:1 同步；
- * - 胶囊/圆点均配 corner-shape: round 适配全局 superellipse(1.5)；
- * - 字体/字号/圆角/滚动条完全跟随宿主设置，不覆写全局 ::-webkit-scrollbar。
+ * - 普通工作台界面严格遵循 @deepseek-ai/dsh-client-ui-theme 契约，全部消费 --dsw-alias-* / --dsw-specific-* / --dsw-elevation-*，自动跟随亮暗与第三方皮肤；
+ * - 独立「像素殿 / 像素厅」Canvas HUD 与局部二次皮肤预设（data-px-theme）使用与像素画布色温对齐的独立调色板，仅作用于 .ng-iso-* 与 .ng-px-chat-float 局部子树；
+ * - 胶囊/圆点配 corner-shape: round 适配全局 superellipse(1.5)，不覆写全局滚动条。
  */
 NeigeClient.CSS = `
 .ng-root {
@@ -91,6 +89,18 @@ NeigeClient.CSS = `
   background: var(--ng-hover); color: var(--ng-muted);
 }
 .ng-tab-cnt.err { background: color-mix(in srgb, var(--ng-err) 15%, transparent); color: var(--ng-err); }
+.ng-tab-cnt.warn { background: color-mix(in srgb, var(--ng-warn) 18%, transparent); color: var(--ng-warn); }
+@keyframes ng-attn-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ng-warn) 45%, transparent); transform: scale(1); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--ng-warn) 0%, transparent); transform: scale(1.04); }
+}
+.ng-attn-pulse { animation: ng-attn-breathe 1.8s ease-in-out infinite; font-weight: 600; }
+.ng-sidebar-attn-dot {
+  position: absolute; top: -2px; right: -3px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--dsw-alias-state-error-primary, #e5484d);
+  box-shadow: 0 0 0 2px var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1, #18181b));
+  animation: ng-attn-breathe 1.6s ease-in-out infinite;
+}
 .ng-top-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .ng-summary { font-size: 12px; color: var(--ng-tertiary); white-space: nowrap; font-variant-numeric: tabular-nums; margin-right: 6px; }
 .ng-icon-btn {
@@ -102,14 +112,11 @@ NeigeClient.CSS = `
 .ng-icon-btn:hover { background: var(--ng-hover); color: var(--ng-text); }
 
 .ng-body-grid {
-  flex: 1; min-height: 0; min-width: 0;
-  display: grid; grid-template-columns: minmax(0, 1fr) 332px;
-}
-.ng-body-grid.rail-collapsed {
-  grid-template-columns: minmax(0, 1fr);
+  flex: 1; min-height: 0; min-width: 0; position: relative;
+  display: flex; flex-direction: row; overflow: hidden;
 }
 .ng-stage {
-  display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative;
+  flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative;
   background: var(--ng-bg);
 }
 .ng-chat-host {
@@ -283,6 +290,23 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   border-bottom: 1px solid color-mix(in srgb, var(--ng-err) 30%, transparent);
   color: var(--ng-err); font-size: 12.5px;
 }
+.ng-attn-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: nowrap;
+  padding: 7px 18px; flex: none;
+  background: color-mix(in srgb, var(--ng-warn) 11%, var(--ng-bg));
+  border-bottom: 1px solid color-mix(in srgb, var(--ng-warn) 32%, transparent);
+  color: var(--ng-text); font-size: 12.5px;
+}
+.ng-attn-bar.urgent {
+  background: color-mix(in srgb, var(--ng-err) 10%, var(--ng-bg));
+  border-bottom-color: color-mix(in srgb, var(--ng-err) 30%, transparent);
+}
+.ng-attn-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex: none;
+  background: var(--ng-warn);
+  animation: ng-attn-breathe 1.5s ease-in-out infinite;
+}
+.ng-attn-bar.urgent .ng-attn-dot { background: var(--ng-err); }
 .ng-switch-bar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--ng-warn) 40%, var(--ng-line));
@@ -295,12 +319,28 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
 
 /* 右侧常驻栏（与 DSH 原生侧栏共用 --dsw-specific-sidebar-fill） */
 .ng-rail {
+  width: 332px; flex: none;
   display: flex; flex-direction: column; height: 100%; min-height: 0;
   border-left: var(--dsh-hairline-width, 1px) solid var(--ng-line-2);
   background: var(--ng-sidebar);
 }
-.ng-rail-head { display: flex; align-items: center; gap: 7px; padding: 12px 14px 10px; }
+.ng-rail-head { display: flex; align-items: center; gap: 7px; padding: 12px 14px 8px; }
+.ng-rail-tabs {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+  padding: 0 12px 8px;
+}
+.ng-rail-tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--ng-radius-sm);
+  background: transparent; color: var(--ng-muted); font-size: 12.5px; font-weight: 500;
+  transition: background var(--ds-transition-duration-fast, .1s), color var(--ds-transition-duration-fast, .1s), border-color var(--ds-transition-duration-fast, .1s);
+}
+.ng-rail-tab:hover { background: var(--ng-hover); color: var(--ng-text); }
+.ng-rail-tab.active {
+  background: var(--ng-card); border-color: var(--ng-line-2); color: var(--ng-text); font-weight: 600;
+}
 .ng-rail-filters { display: grid; grid-template-columns: 1fr 94px; gap: 6px; padding: 0 12px 6px; }
+.ng-rail-filters.single { grid-template-columns: 1fr; }
 .ng-rail-search { padding: 0 12px 10px; border-bottom: var(--dsh-hairline-width, 1px) solid var(--ng-line); }
 .ng-rail-search .ng-input { width: 100%; }
 .ng-anchor {
@@ -541,111 +581,410 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   font-size: 12.5px; box-shadow: var(--dsw-shadow-lv2); pointer-events: none;
 }
 
-/* 像素世界伴随舞台 + 方案 A 原地原生会话内阁条 */
-.ng-pw-dock {
-  flex: none; display: flex; flex-direction: column;
+/* 内阁右侧停靠多标签文件预览栏（与左侧对话并排分栏，支持拖拽调宽 / 全屏 / 100% 满高 iframe） */
+.ng-prev-dock {
+  position: relative; flex: none; height: 100%; min-height: 0; min-width: 360px; max-width: 82%;
+  display: flex; flex-direction: column; overflow: hidden;
+  border-left: var(--dsh-hairline-width, 1px) solid var(--ng-line-2);
+  background: var(--ng-bg);
+}
+.ng-prev-dock.fullscreen {
+  position: absolute; inset: 0; width: 100% !important; max-width: none; z-index: 40; border-left: 0;
+}
+.ng-prev-dock.is-resizing .ng-prev-iframe { pointer-events: none; }
+.ng-prev-resizer {
+  position: absolute; top: 0; bottom: 0; left: -3px; width: 7px; z-index: 6;
+  cursor: col-resize; background: transparent; transition: background .15s;
+}
+.ng-prev-resizer:hover, .ng-prev-dock.is-resizing .ng-prev-resizer {
+  background: color-mix(in srgb, var(--ng-accent) 45%, transparent);
+}
+.ng-prev-tabbar {
+  height: 38px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 6px;
+  background: var(--ng-sidebar);
   border-bottom: var(--dsh-hairline-width, 1px) solid var(--ng-line-2);
+}
+.ng-prev-tabs {
+  flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 4px;
+  overflow-x: auto; scrollbar-width: none;
+}
+.ng-prev-tabs::-webkit-scrollbar { display: none; }
+.ng-prev-tab {
+  height: 28px; max-width: 210px; flex: none; display: inline-flex; align-items: center; gap: 5px;
+  padding: 0 6px 0 10px; border-radius: var(--ng-radius-sm); cursor: pointer;
+  color: var(--ng-muted); background: transparent; border: 1px solid transparent;
+  font-size: 12px; font-weight: 500; user-select: none;
+  transition: background var(--ds-transition-duration-fast, .1s), color var(--ds-transition-duration-fast, .1s);
+}
+.ng-prev-tab:hover { background: var(--ng-hover); color: var(--ng-text); }
+.ng-prev-tab.active {
+  background: var(--ng-bg); color: var(--ng-text); font-weight: 600;
+  border-color: var(--ng-line-2); box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+}
+.ng-prev-tab-name { max-width: 165px; }
+.ng-prev-tab-x {
+  width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border: 0;
+  border-radius: var(--ng-radius-xs); background: transparent; color: var(--ng-tertiary); font-size: 13px; line-height: 1;
+}
+.ng-prev-tab-x:hover { background: var(--ng-hover); color: var(--ng-text); }
+.ng-prev-actions { display: flex; align-items: center; gap: 3px; flex: none; }
+.ng-icon-btn.sm { width: 26px; height: 26px; font-size: 13px; text-decoration: none; }
+.ng-prev-pathbar {
+  height: 28px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px;
   background: var(--ng-surface);
-}
-.ng-pw-bar {
-  height: 32px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   border-bottom: var(--dsh-hairline-width, 1px) solid var(--ng-line);
-  background: var(--ng-sidebar); font-size: 11.5px;
 }
-.ng-pw-dock.mode-mini .ng-pw-bar { border-bottom: 0; }
-.ng-pw-roster { display: flex; align-items: center; gap: 5px; overflow-x: auto; min-width: 0; scrollbar-width: none; }
-.ng-pw-roster::-webkit-scrollbar { display: none; }
-.ng-pw-mpill {
-  padding: 2px 8px; border-radius: 999px; border: 1px solid var(--ng-line-2); background: var(--ng-card);
-  color: var(--ng-muted); font-size: 11px; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex: none;
+.ng-prev-path {
+  flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 0;
+  font-size: 11px; color: var(--ng-muted); cursor: pointer;
 }
-.ng-pw-mpill:hover { border-color: var(--ng-accent); color: var(--ng-text); }
-.ng-pw-mpill.active { border-color: var(--ng-accent); background: var(--ng-accent-soft); color: var(--ng-text); font-weight: 600; }
-.ng-pw-mdot { width: 6px; height: 6px; border-radius: 50%; background: var(--ng-ok); flex: none; }
-.ng-pw-mdot.warn { background: var(--ng-warn); }
-.ng-pw-mdot.err { background: var(--ng-err); }
-.ng-pw-bar-right { display: flex; align-items: center; gap: 6px; flex: none; }
-.ng-pw-seg {
-  display: inline-flex; border: 1px solid var(--ng-line-2); border-radius: var(--ng-radius-xs);
-  overflow: hidden; background: var(--ng-bg);
+.ng-prev-path:hover { color: var(--ng-text); }
+.ng-prev-line-badge {
+  flex: none; padding: 1px 6px; border-radius: var(--ng-radius-xs);
+  background: var(--ng-accent-soft); color: var(--ng-accent); font-size: 10.5px; font-weight: 600;
 }
-.ng-pw-seg button {
-  height: 21px; padding: 0 8px; border: 0; background: transparent; color: var(--ng-muted); font-size: 11px;
+.ng-prev-body {
+  flex: 1; min-height: 0; min-width: 0; position: relative;
+  display: flex; flex-direction: column; overflow: hidden; background: var(--ng-bg);
 }
-.ng-pw-seg button:hover { color: var(--ng-text); }
-.ng-pw-seg button.active { background: var(--ng-active); color: var(--ng-text); font-weight: 600; }
-.ng-pw-viewport {
-  position: relative; width: 100%; height: 186px; background: #100e0c; overflow: hidden; user-select: none;
-  transition: height .16s ease;
+.ng-prev-iframe {
+  flex: 1; width: 100%; height: 100%; min-height: 0; border: 0; background: #ffffff; display: block;
 }
-.ng-pw-dock.mode-full .ng-pw-viewport { height: 296px; }
-.ng-pw-dock.dragging .ng-pw-viewport { transition: none; }
-.ng-pw-canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; image-rendering: crisp-edges; cursor: pointer; }
-.ng-pw-resizer { height: 5px; flex: none; cursor: ns-resize; display: grid; place-items: center; background: var(--ng-surface); }
-.ng-pw-resizer::after { content: ""; width: 42px; height: 2px; border-radius: 99px; background: var(--ng-line-2); transition: width .15s, background .15s; }
-.ng-pw-resizer:hover::after { width: 64px; background: var(--ng-accent); }
-.ng-pw-hud { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.ng-pw-plaque {
-  position: absolute; transform: translate(-50%, -50%); padding: 1px 8px; border-radius: 4px;
-  font-size: 10.5px; font-weight: 700; letter-spacing: 1.5px; white-space: nowrap;
-  background: #17273d; color: #7dd3fc; border: 1px solid #38bdf8;
+.ng-prev-img-wrap {
+  flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 20px; background: var(--ng-surface);
 }
-[data-ng-persona="emperor"] .ng-pw-plaque { background: #8c231a; color: #ffe294; border-color: #e6b85c; }
-.ng-pw-zone {
-  position: absolute; font-size: 10px; font-weight: 600; color: rgba(255,255,255,.55);
-  padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,.4); white-space: nowrap;
+.ng-prev-img {
+  max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--ng-radius-sm); box-shadow: var(--dsw-shadow-lv1);
 }
-.ng-pw-zone.alert { color: #fbbf24; background: rgba(233,162,59,.18); border: 1px solid rgba(233,162,59,.4); }
-.ng-pw-actor {
+.ng-prev-code-wrap {
+  flex: 1; min-height: 0; overflow: auto; padding: 12px 0; font-family: var(--ds-font-family-code); font-size: 12.5px; line-height: 1.55;
+}
+.ng-prev-code { margin: 0; }
+.ng-prev-line { display: flex; padding: 0 16px; }
+.ng-prev-line.hit { background: color-mix(in srgb, var(--ng-accent) 18%, transparent); }
+.ng-prev-ln {
+  width: 48px; flex: none; text-align: right; padding-right: 14px; user-select: none; color: var(--ng-muted);
+}
+.ng-prev-lt { white-space: pre-wrap; word-break: break-word; flex: 1; }
+.ng-prev-state {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 24px; color: var(--ng-muted); font-size: 13px; text-align: center;
+}
+.ng-prev-state.err { color: var(--ng-err); }
+.ng-seg {
+  display: inline-flex; border: 1px solid var(--ng-line-2); border-radius: var(--ng-radius-xs); overflow: hidden; background: var(--ng-bg);
+}
+.ng-seg button {
+  height: 24px; padding: 0 9px; border: 0; background: transparent; color: var(--ng-muted); font-size: 11.5px; cursor: pointer;
+}
+.ng-seg button.active { background: var(--ng-active); color: var(--ng-text); font-weight: 600; }
+
+/* 沉浸式 2.5D 等距「像素厅 / 像素殿」专页 + 毛玻璃融合原生对话浮层 */
+.ng-stage.is-pixel-immersive {
+  position: relative; overflow: hidden;
+}
+.ng-iso-world {
+  position: absolute; inset: 0; overflow: hidden; user-select: none;
+}
+.ng-iso-canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab;
+}
+.ng-iso-canvas:active { cursor: grabbing; }
+.ng-iso-subcnt {
+  padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 700;
+  background: rgba(76, 194, 255, 0.22); color: #7dd3fc;
+}
+/* 子代理迷你名牌：贴在子代理脚下，明确「低一级」的身份与实时状态 */
+.ng-iso-subtag {
+  position: absolute; transform: translate(-50%, 0); pointer-events: none; z-index: 3;
+  padding: 1px 6px; border-radius: 999px; corner-shape: round;
+  background: rgba(12, 16, 26, 0.88); border: 1px solid rgba(76, 194, 255, 0.42);
+  color: #cfe9ff; font-size: 9.5px; font-weight: 600; line-height: 1.35; white-space: nowrap;
+  max-width: 84px; overflow: hidden; text-overflow: ellipsis;
+}
+.ng-iso-subtag::before {
+  content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+  margin-right: 4px; vertical-align: 1px; background: #4cc2ff;
+}
+.ng-iso-subtag.done { border-color: rgba(82, 196, 140, 0.5); color: #c6f0dc; }
+.ng-iso-subtag.done::before { background: #52c48c; }
+.ng-iso-subtag.idle { border-color: rgba(154, 163, 178, 0.4); color: #b6bfcc; }
+.ng-iso-subtag.idle::before { background: #9aa3b2; }
+.ng-iso-subtag.selected {
+  z-index: 9; border-color: #f2b45a; background: rgba(34, 24, 16, 0.95); color: #ffe4a8;
+  box-shadow: 0 0 0 2px rgba(242, 180, 90, 0.34), 0 4px 12px rgba(0, 0, 0, 0.52);
+}
+.ng-iso-hud {
+  position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4;
+}
+.ng-iso-tag {
   position: absolute; transform: translate(-50%, 0); pointer-events: auto; cursor: pointer;
-  display: flex; flex-direction: column; align-items: center; gap: 1px; z-index: 3;
+  display: flex; flex-direction: column; align-items: center; z-index: 4;
+  transition: transform .15s;
 }
-.ng-pw-actor:hover { z-index: 8; }
-.ng-pw-actor.selected { z-index: 7; }
-.ng-pw-role {
-  padding: 0 5px; border-radius: 3px; font-size: 9.5px; font-weight: 700; color: #fff;
-  white-space: nowrap; line-height: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.5);
+.ng-iso-tag:not([data-placed="1"]), .ng-iso-bub:not([data-placed="1"]) { visibility: hidden; }
+.ng-iso-tag:hover { transform: translate(-50%, -2px); z-index: 10; }
+.ng-iso-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px 2px 6px; border-radius: 999px; corner-shape: round;
+  background: rgba(14, 15, 20, 0.84); border: 1px solid rgba(255, 220, 165, 0.26);
+  backdrop-filter: blur(8px); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+  font-size: 11px; white-space: nowrap;
 }
-.ng-pw-name {
-  max-width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; line-height: 15px;
-  background: rgba(14,14,16,.88); color: #f4f4f8; border: 1px solid rgba(255,255,255,.16);
+.ng-iso-tag.selected .ng-iso-chip {
+  border-color: #f2b45a; background: rgba(34, 24, 16, 0.94);
+  box-shadow: 0 0 0 2px rgba(242, 180, 90, 0.34), 0 4px 14px rgba(0, 0, 0, 0.55);
 }
-.ng-pw-actor:hover .ng-pw-name { border-color: #eab95c; max-width: 180px; }
-.ng-pw-actor.selected .ng-pw-name { border-color: #eab95c; background: var(--ng-accent); color: #fff; }
-.ng-pw-bub {
+.ng-iso-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.ng-iso-role { color: #f2b45a; font-size: 10.5px; font-weight: 700; }
+.ng-iso-badge { font-size: 10px; line-height: 1; flex: none; }
+.ng-iso-title { color: #f8fafc; font-weight: 600; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+/* 缩放 < 88% 时隐藏冗长角色文字（保留圆点角色色与状态徽标），把空间全留给任务标题，确保多列满编清晰可辨且永不压字 */
+.ng-iso-hud.is-compact .ng-iso-chip { padding: 1px 6px 1px 5px; gap: 4px; font-size: 10.5px; }
+.ng-iso-hud.is-compact .ng-iso-role { display: none; }
+.ng-iso-hud.is-compact .ng-iso-title { max-width: 112px; }
+.ng-iso-hud.is-compact .ng-iso-subcnt { padding: 0 4px; font-size: 9.5px; }
+.ng-iso-hud.is-tight .ng-iso-chip { padding: 1px 5px; gap: 3px; font-size: 10px; }
+.ng-iso-hud.is-tight .ng-iso-title { max-width: 88px; }
+.ng-iso-bub {
   position: absolute; transform: translate(-50%, -100%);
-  padding: 2px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 600; white-space: nowrap;
-  max-width: 165px; overflow: hidden; text-overflow: ellipsis;
-  background: rgba(18,17,16,.92); border: 1.5px solid #eab95c; color: #fff; pointer-events: none; z-index: 9;
+  padding: 3px 9px; border-radius: 9px; max-width: 175px; overflow: hidden; text-overflow: ellipsis;
+  background: rgba(18, 20, 28, 0.92); border: 1px solid rgba(255, 210, 140, 0.4);
+  color: #f8fafc; font-size: 11px; font-weight: 500; white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); pointer-events: none; z-index: 9;
 }
-.ng-pw-bub.err { border-color: #ef5b5b; color: #ffd4d1; }
-.ng-pw-bub.warn { border-color: #fbbf24; color: #fef0c7; }
-.ng-pw-bottom {
-  position: absolute; left: 8px; right: 8px; bottom: 4px; height: 20px;
-  display: flex; align-items: center; justify-content: space-between; gap: 6px; pointer-events: auto;
+.ng-iso-bub.err { border-color: #ef5b5b; color: #ffd4d1; }
+.ng-iso-bub.warn { border-color: #fbbf24; color: #fef0c7; }
+.ng-iso-bub.sec-call {
+  pointer-events: auto; cursor: pointer; max-width: 220px; z-index: 13;
+  border-color: #fbbf24; background: rgba(34, 24, 12, 0.96); color: #fef3c7;
+  font-weight: 600; box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.25), 0 8px 22px rgba(0, 0, 0, 0.6);
 }
-.ng-pw-fac-group { display: flex; align-items: center; gap: 5px; }
-.ng-pw-fac {
-  height: 19px; padding: 0 6px; border-radius: 4px; font-size: 10px; font-weight: 600;
-  background: rgba(14,16,20,.82); border: 1px solid rgba(255,255,255,.14); color: #a1a8b8;
-  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+.ng-iso-bub.sec-call.urgent {
+  border-color: #ef5b5b; background: rgba(42, 16, 18, 0.96); color: #ffe4e2;
+  box-shadow: 0 0 0 2px rgba(239, 91, 91, 0.30), 0 8px 22px rgba(0, 0, 0, 0.6);
 }
-.ng-pw-fac:hover { border-color: #eab95c; color: #fff; }
-.ng-pw-fac.lit { border-color: #eab95c; color: #ffe294; }
+.ng-iso-bub.sec-chatter {
+  max-width: 195px; z-index: 11;
+  border-color: rgba(242, 180, 90, 0.55); background: rgba(20, 22, 32, 0.92); color: #f8eedc;
+}
+.ng-iso-bub.sec-think {
+  max-width: 195px; z-index: 12;
+  border-color: rgba(102, 204, 255, 0.68); background: rgba(14, 24, 38, 0.94); color: #dff3ff;
+  box-shadow: 0 4px 14px rgba(56, 189, 248, 0.24);
+}
+.ng-iso-skin-pop {
+  position: absolute; top: 52px; right: 14px; z-index: 23; width: 288px;
+  padding: 10px 12px; border-radius: 14px; display: flex; flex-direction: column; gap: 8px;
+  background: rgba(16, 20, 30, 0.95); border: 1px solid rgba(255, 205, 130, 0.34);
+  backdrop-filter: blur(16px); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+}
+.ng-iso-skin-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+.ng-iso-skin-card {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 8px 6px 7px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e8e1d5; cursor: pointer; text-align: center;
+  transition: background .12s ease, border-color .12s ease, transform .12s ease;
+}
+.ng-iso-skin-card:hover { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 210, 140, 0.42); transform: translateY(-1px); }
+.ng-iso-skin-card.active {
+  background: rgba(242, 180, 90, 0.18); border-color: #f2b45a; color: #ffd996;
+  box-shadow: 0 0 0 1px rgba(242, 180, 90, 0.32);
+}
+.ng-iso-skin-thumb {
+  width: 56px; height: 56px; border-radius: 8px; background-color: rgba(255, 255, 255, 0.06);
+  background-repeat: no-repeat; background-size: 400% 300%; background-position: 0% 0%;
+  image-rendering: pixelated;
+}
+.ng-iso-skin-name { font-size: 11.5px; font-weight: 600; line-height: 1.25; white-space: nowrap; }
+.ng-iso-bub[data-iso="sec-bub"]:not([data-active="1"]) { display: none; }
+.ng-iso-proptip {
+  position: absolute; transform: translate(-50%, -100%); z-index: 15;
+  padding: 4px 10px; border-radius: 8px; pointer-events: none;
+  background: rgba(16, 19, 28, 0.94); border: 1px solid #f2b45a;
+  color: #f2b45a; font-size: 11.5px; font-weight: 600; white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52);
+}
+.ng-iso-proptip[data-align="left"] { transform: translate(0, -100%); }
+.ng-iso-proptip[data-align="right"] { transform: translate(-100%, -100%); }
+.ng-iso-proptip[data-place="below"] { transform: translate(-50%, 0); }
+.ng-iso-proptip[data-align="left"][data-place="below"] { transform: translate(0, 0); }
+.ng-iso-proptip[data-align="right"][data-place="below"] { transform: translate(-100%, 0); }
+.ng-iso-proptip.is-sub {
+  max-width: 320px; min-width: 180px; padding: 7px 11px; white-space: normal;
+  display: flex; flex-direction: column; gap: 4px; text-align: left;
+  border-color: rgba(102, 204, 255, 0.65); background: rgba(14, 20, 32, 0.96);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+}
+.ng-iso-tip-head { font-size: 11.5px; font-weight: 700; color: #7dd3fc; line-height: 1.35; }
+.ng-iso-tip-task {
+  font-size: 12px; font-weight: 500; color: #f4f7fb; line-height: 1.45;
+  word-break: break-word;
+}
+.ng-iso-tip-meta {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 10.5px; font-weight: 500; color: #94a3b8;
+  padding-top: 2px; border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+.ng-iso-tip-cta { flex: none; color: #f2b45a; font-weight: 600; }
+.ng-iso-toast {
+  position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: 25;
+  padding: 5px 14px; border-radius: 999px; corner-shape: round;
+  background: rgba(16, 19, 28, 0.92); border: 1px solid #f2b45a; color: #f2b45a;
+  font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); pointer-events: none;
+}
+
+.ng-iso-topbar {
+  position: absolute; top: 12px; left: 14px; right: 14px; z-index: 14;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: none;
+}
+.ng-iso-pillbar {
+  pointer-events: auto; display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 8px; border-radius: 999px; corner-shape: round; flex: 0 1 auto; max-width: 100%; overflow-x: auto; scrollbar-width: none;
+  background: rgba(15, 19, 28, 0.78); border: 1px solid rgba(255, 205, 130, 0.28);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+.ng-iso-pillbar::-webkit-scrollbar { display: none; }
+.ng-iso-pbtn {
+  height: 24px; padding: 0 9px; border-radius: 999px; corner-shape: round; border: 1px solid transparent;
+  background: transparent; color: #e8e1d5 !important; font-size: 11.5px; font-weight: 500; white-space: nowrap; flex: none;
+}
+.ng-iso-pbtn:hover { color: #ffffff !important; background: rgba(255, 255, 255, 0.12); }
+.ng-iso-pbtn.active { background: rgba(242, 180, 90, 0.22); border-color: rgba(242, 180, 90, 0.48); color: #ffd084 !important; font-weight: 600; }
+.ng-iso-pbtn:focus-visible { outline: 2px solid #f2b45a; outline-offset: 1px; }
+.ng-iso-stat {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 999px; corner-shape: round;
+  font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: none;
+  color: #c9d2e0; background: rgba(255, 255, 255, 0.06); font-variant-numeric: tabular-nums;
+}
+.ng-iso-stat.err { color: #ffb4b0; background: rgba(239, 91, 91, 0.20); }
+.ng-iso-stat.warn { color: #fde3a8; background: rgba(251, 191, 36, 0.18); }
+.ng-iso-tag:focus-visible .ng-iso-chip { outline: 2px solid #f2b45a; outline-offset: 2px; }
+
+.ng-iso-theme-pop {
+  position: absolute; top: 52px; right: 14px; z-index: 22;
+  padding: 10px 12px; border-radius: 14px; display: flex; flex-direction: column; gap: 8px;
+  background: rgba(16, 20, 30, 0.94); border: 1px solid rgba(255, 205, 130, 0.34);
+  backdrop-filter: blur(16px); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+.ng-px-theme-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ng-px-lbl { font-size: 11px; font-weight: 600; color: #b5a694; margin-right: 2px; }
+.ng-px-color-pick {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px;
+  border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.05);
+  font-size: 11px; color: #c7bfb4; cursor: pointer;
+}
+.ng-px-color-pick input[type="color"] { width: 16px; height: 16px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+
+/* 融合式原生对话毛玻璃浮层（右浮书案 / 底浮沉浸，局部 --dsw-* 二次皮肤隔离，绝不污染普通对话 Tab） */
+.ng-px-chat-float {
+  position: absolute; z-index: 16;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: color-mix(in srgb, var(--dsw-alias-bg-base, var(--ng-bg)) 82%, transparent);
+  color: var(--dsw-alias-label-primary, var(--ng-text));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.32));
+  backdrop-filter: blur(18px) saturate(1.18); -webkit-backdrop-filter: blur(18px) saturate(1.18);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  border-radius: 18px;
+  transition: background-color .2s ease, border-color .2s ease, box-shadow .2s ease;
+}
+.ng-px-chat-float[data-hidden="true"] { display: none; }
+.ng-px-chat-float.dock-side {
+  top: 56px; right: 14px; bottom: 14px; width: min(430px, 39%);
+}
+.ng-px-chat-float.dock-bottom {
+  left: 50%; bottom: 14px; transform: translateX(-50%);
+  width: min(740px, calc(100% - 28px)); height: min(290px, 42%);
+}
+.ng-px-chat-float[data-px-theme="palace-dark"] {
+  --dsw-alias-bg-base: #17120f;
+  --dsw-alias-bg-layer-1: #221a14;
+  --dsw-alias-bg-layer-2: #2d2219;
+  --dsw-alias-bg-overlay: #271e17;
+  --dsw-specific-input-major: #211913;
+  --dsw-alias-card-fill: #241b15;
+  --dsw-alias-border-l1: rgba(234, 185, 92, 0.16);
+  --dsw-alias-border-l2: rgba(234, 185, 92, 0.32);
+  --dsw-alias-label-primary: #f5ebd9;
+  --dsw-alias-label-secondary: #bfa98b;
+  --dsw-alias-label-tertiary: #8d785d;
+  --dsw-alias-brand-primary: #d9533f;
+  --dsw-alias-state-business-primary: #eab95c;
+  --ng-bg: #17120f; --ng-surface: #221a14; --ng-card: #241b15;
+  --ng-line: rgba(234, 185, 92, 0.16); --ng-line-2: rgba(234, 185, 92, 0.32);
+  --ng-text: #f5ebd9; --ng-muted: #bfa98b; --ng-accent: #eab95c;
+}
+.ng-px-chat-float[data-px-theme="cyber-office"] {
+  --dsw-alias-bg-base: #0e1420;
+  --dsw-alias-bg-layer-1: #161f30;
+  --dsw-alias-bg-layer-2: #1e2a40;
+  --dsw-alias-bg-overlay: #182336;
+  --dsw-specific-input-major: #141d2d;
+  --dsw-alias-card-fill: #162133;
+  --dsw-alias-border-l1: rgba(242, 180, 90, 0.16);
+  --dsw-alias-border-l2: rgba(242, 180, 90, 0.30);
+  --dsw-alias-label-primary: #f3efe8;
+  --dsw-alias-label-secondary: #a8b3c7;
+  --dsw-alias-label-tertiary: #738099;
+  --dsw-alias-brand-primary: #f2b45a;
+  --dsw-alias-state-business-primary: #4cc2ff;
+  --ng-bg: #0e1420; --ng-surface: #161f30; --ng-card: #162133;
+  --ng-line: rgba(242, 180, 90, 0.16); --ng-line-2: rgba(242, 180, 90, 0.30);
+  --ng-text: #f3efe8; --ng-muted: #a8b3c7; --ng-accent: #f2b45a;
+}
+.ng-px-chat-float[data-px-theme="parchment-light"] {
+  --dsw-alias-bg-base: #f6efe2;
+  --dsw-alias-bg-layer-1: #efe4d0;
+  --dsw-alias-bg-layer-2: #e5d7be;
+  --dsw-alias-bg-overlay: #f4ebd9;
+  --dsw-specific-input-major: #fbf6ec;
+  --dsw-alias-card-fill: #f0e5d1;
+  --dsw-alias-border-l1: rgba(120, 82, 42, 0.16);
+  --dsw-alias-border-l2: rgba(120, 82, 42, 0.32);
+  --dsw-alias-label-primary: #2c2118;
+  --dsw-alias-label-secondary: #69533d;
+  --dsw-alias-label-tertiary: #8c745a;
+  --dsw-alias-brand-primary: #b93829;
+  --dsw-alias-state-business-primary: #b93829;
+  --dsw-alias-button-primary-fill: #b93829;
+  --dsw-alias-label-primary-foreground: #fff9f0;
+  --ng-bg: #f6efe2; --ng-surface: #efe4d0; --ng-card: #f0e5d1;
+  --ng-line: rgba(120, 82, 42, 0.16); --ng-line-2: rgba(120, 82, 42, 0.32);
+  --ng-text: #2c2118; --ng-muted: #69533d; --ng-accent: #b93829;
+}
+.ng-px-chat-float[data-px-frame="pixel"] {
+  border-radius: 4px; border-width: 2px;
+  --dsw-radius-xs: 2px; --dsw-radius-sm: 2px; --dsw-radius-md: 4px; --dsw-radius-lg: 4px;
+}
+
 .ng-pw-rdot {
-  font-family: var(--ds-font-family-code); font-size: 9.5px; padding: 0 4px; border-radius: 3px;
+  font-family: var(--ds-font-family-code); font-size: 10px; padding: 0 4px; border-radius: 3px;
   background: rgba(255,255,255,.07); color: #9aa3b2;
 }
 .ng-pw-rdot.on { color: #52c48c; background: rgba(71,184,129,.18); }
 .ng-pw-rdot.down { color: #ef5b5b; text-decoration: line-through; background: rgba(239,91,91,.18); }
 .ng-pw-role-chip { padding: 1px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; color: #fff; flex: none; }
+.ng-pw-role-chip.is-sub { background: #2563eb; }
+.ng-wk-subbtn {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left;
+  padding: 4px 7px; border-radius: 6px; border: 1px solid transparent;
+  background: transparent; color: var(--ng-text); cursor: pointer; font-size: 11.5px;
+  transition: background .12s ease, border-color .12s ease;
+}
+.ng-wk-subbtn:hover { background: var(--ng-hover); border-color: var(--ng-line-2); }
+.ng-wk-subbtn.active {
+  background: color-mix(in srgb, var(--ng-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--ng-accent) 48%, transparent);
+}
+.ng-wk-subbtn-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ng-wk-subbtn-task { font-size: 10.5px; color: var(--ng-muted); }
 .ng-pw-relay-inline { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
-
 .ng-wk-strip {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   padding: 5px 12px; min-height: 36px;
-  background: color-mix(in srgb, var(--ng-accent) 12%, var(--ng-surface));
+  background: color-mix(in srgb, var(--ng-accent) 14%, var(--ng-surface));
   border-bottom: 1px solid color-mix(in srgb, var(--ng-accent) 36%, var(--ng-line-2));
   font-size: 12px;
 }
@@ -690,6 +1029,7 @@ NeigeClient.COPY = {
     office: '御书房',
     secretary: '首辅',
     tabChat: '议事',
+    tabPixel: '像素殿',
     tabFleet: '办差',
     tabProjects: '项目',
     tabTime: '时限',
@@ -698,8 +1038,17 @@ NeigeClient.COPY = {
     cleanupTitle: '清案归档',
     settingsTitle: '御书房规制',
     railTitle: '待批案头',
+    railTabPending: '待批',
+    railTabBacklog: '待开办',
     railSearch: '搜索案头事项…',
-    railEmpty: '案头清净，暂无待批事项',
+    railBacklogSearch: '搜索待开办差事…',
+    railEmpty: '案头清净，暂无待批事项（可歇息）',
+    railBacklogEmpty: '暂无待开办差事',
+    discussTodo: '呈首辅商议',
+    discussNext: '商议下一项',
+    directDispatch: '直派',
+    attentionQuestion: '待圣裁',
+    attentionPing: '有事启奏',
     topBadge: '案头 #1',
     laterTitle: '留中暂放',
     laterEmpty: '暂无留中事项',
@@ -735,6 +1084,7 @@ NeigeClient.COPY = {
     office: '总经办',
     secretary: '秘书',
     tabChat: '对话',
+    tabPixel: '像素厅',
     tabFleet: '编队',
     tabProjects: '项目',
     tabTime: '日程',
@@ -743,8 +1093,17 @@ NeigeClient.COPY = {
     cleanupTitle: '归档与清理',
     settingsTitle: '总经办设置',
     railTitle: '待办栈',
+    railTabPending: '待处理',
+    railTabBacklog: '待开工',
     railSearch: '搜索待办栈…',
-    railEmpty: '当前无待办事项',
+    railBacklogSearch: '搜索待开工任务…',
+    railEmpty: '当前无待处理项（可安心休息）',
+    railBacklogEmpty: '暂无待开工任务',
+    discussTodo: '交秘书聊',
+    discussNext: '聊下一项',
+    directDispatch: '直派',
+    attentionQuestion: '待定夺',
+    attentionPing: '有事商量',
     topBadge: '栈顶 #1',
     laterTitle: '稍后再看',
     laterEmpty: '暂无暂放项',
@@ -802,7 +1161,13 @@ NeigeClient.store = (() => {
     busy: false,
     toast: null,
     modalState: null,
+    previewTabs: [],
+    activePreviewId: null,
+    previewOpen: false,
+    previewFullscreen: false,
     secretarySessionId: readCachedSecretaryId(),
+    secretarySessionRef: null,
+    secretaryBusy: false,
     secretaryLoading: false,
     secretaryError: null,
   };
@@ -811,6 +1176,13 @@ NeigeClient.store = (() => {
   let started = false;
   let ensureInflight = null;
   let toastTimer = null;
+  let hostSessions = null;
+  let retainedSid = null;
+  let retainedRef = null;
+  let retainAbort = null;
+  let sessionsListUnsub = null;
+  let sessionSnapUnsub = null;
+  let healedSid = '';
 
   function emit() {
     [...listeners].forEach((fn) => { try { fn(); } catch { /* 隔离单组件异常 */ } });
@@ -841,34 +1213,158 @@ NeigeClient.store = (() => {
       return;
     }
     const patch = { snapshot: data, loading: false, error: null };
+    let sidChanged = false;
     if (data?.secretary && 'sessionId' in data.secretary) {
       const serverSid = data.secretary.sessionId || null;
       if (serverSid !== state.secretarySessionId) {
         patch.secretarySessionId = serverSid;
         writeCachedSecretaryId(serverSid);
+        sidChanged = true;
       }
     }
     setState(patch);
+    if (sidChanged || !retainedRef) syncSecretaryRetention();
+  }
+
+  /** 同步推导主秘书当前是否正在思考/执行回合（综合 SessionFace.running、pendingSubmissions 与 sessions.list）。 */
+  function syncSecretaryBusy() {
+    let busyNow = false;
+    try {
+      const s = retainedRef?.binding?.session?.getSnapshot?.();
+      if (s && (s.running || (Array.isArray(s.pendingSubmissions) && s.pendingSubmissions.length > 0))) {
+        busyNow = true;
+      }
+    } catch { /* ref 尚未就绪或已释放时回退列表态 */ }
+    if (!busyNow && state.secretarySessionId && hostSessions) {
+      const row = hostSessions.list?.getSnapshot?.()?.byId?.[state.secretarySessionId];
+      if (row?.running) busyNow = true;
+    }
+    if (busyNow !== state.secretaryBusy) {
+      setState({ secretaryBusy: busyNow });
+    }
+  }
+
+  function releaseSecretaryRetention() {
+    if (sessionSnapUnsub) {
+      try { sessionSnapUnsub(); } catch { /* 忽略 */ }
+      sessionSnapUnsub = null;
+    }
+    if (retainAbort) {
+      try { retainAbort.abort(); } catch { /* 忽略 */ }
+      retainAbort = null;
+    }
+    if (retainedRef) {
+      try { retainedRef.release?.(); } catch { /* 忽略 */ }
+      retainedRef = null;
+    }
+    retainedSid = null;
+    if (state.secretarySessionRef !== null || state.secretaryBusy) {
+      setState({ secretarySessionRef: null, secretaryBusy: false });
+    }
+  }
+
+  /**
+   * 仅当确认 DSH 会话目录已拉取完毕仍无该 ID、或底层打开报错时，才清缓存并重连一次；
+   * 目录尚在 pending 加载中绝不误判为失效，等 list 到达后自动触发 retain。
+   */
+  function healStaleSecretary(sid) {
+    if (!sid || healedSid === sid) return;
+    healedSid = sid;
+    releaseSecretaryRetention();
+    writeCachedSecretaryId(null);
+    setState({ secretarySessionId: null, secretaryError: null });
+    void ensureSecretary(false).catch(() => {});
+  }
+
+  /**
+   * 插件级常驻保活秘书会话引用：
+   * 1. 切出再切进总经办/御书房面板时不再 release/重拉历史，直接毫秒复用已保留的 SessionReference；
+   * 2. 目录还在 pending 且尚未包含目标 sessionId 时先静候列表回调，避免把“目录未到”误判成“会话失效”。
+   */
+  function syncSecretaryRetention() {
+    const sid = state.secretarySessionId;
+    if (!sid || !hostSessions || typeof hostSessions.retain !== 'function') {
+      if (retainedRef) releaseSecretaryRetention();
+      return;
+    }
+    if (retainedRef && retainedSid === sid) return;
+    const listSnap = hostSessions.list?.getSnapshot?.();
+    const hasInList = Boolean(listSnap?.byId?.[sid]);
+    const listReady = listSnap?.phase === 'ready';
+    if (listSnap && !hasInList && !listReady) {
+      // DSH 客户端会话目录仍在首屏拉取中，暂缓 retain，等 sessions.list 订阅通知后再挂载。
+      return;
+    }
+    releaseSecretaryRetention();
+    const ac = new AbortController();
+    retainAbort = ac;
+    try {
+      const ref = hostSessions.retain(sid, { source: 'neigeWorkbench', signal: ac.signal });
+      retainedSid = sid;
+      retainedRef = ref;
+      setState({ secretarySessionRef: ref });
+      try {
+        const sessFace = ref?.binding?.session;
+        if (typeof sessFace?.subscribe === 'function') {
+          sessionSnapUnsub = sessFace.subscribe(() => syncSecretaryBusy());
+        }
+      } catch { /* 忽略不支持 subscribe 的桩对象 */ }
+      syncSecretaryBusy();
+      if (ref && typeof ref.ready?.catch === 'function') {
+        ref.ready.catch(() => {
+          if (!ac.signal.aborted && retainedRef === ref) healStaleSecretary(sid);
+        });
+      }
+    } catch {
+      if (listReady) {
+        healStaleSecretary(sid);
+      }
+    }
+  }
+
+  /** 绑定 DSH 客户端 sessions 服务并开启目录订阅与预热保活（由 entry.js 在插件生命周期内调用）。 */
+  function attachSessions(sessionsSvc) {
+    if (sessionsListUnsub) {
+      try { sessionsListUnsub(); } catch { /* 忽略 */ }
+      sessionsListUnsub = null;
+    }
+    hostSessions = sessionsSvc || null;
+    if (!hostSessions) {
+      releaseSecretaryRetention();
+      return;
+    }
+    if (typeof hostSessions.list?.subscribe === 'function') {
+      sessionsListUnsub = hostSessions.list.subscribe(() => {
+        syncSecretaryRetention();
+        syncSecretaryBusy();
+      });
+    }
+    syncSecretaryRetention();
+    syncSecretaryBusy();
   }
 
   function clearCachedSecretary() {
+    releaseSecretaryRetention();
     writeCachedSecretaryId(null);
     setState({ secretarySessionId: null, secretaryError: null });
   }
 
   function connectEvents() {
-    if (eventSource || typeof EventSource === 'undefined') return;
+    if (!started || eventSource || typeof EventSource === 'undefined') return;
     try {
       const es = new EventSource('/api/neige/events');
       eventSource = es;
       es.addEventListener('snapshot', (ev) => {
+        if (!started) return;
         try { applySnapshot(JSON.parse(ev.data)); } catch { /* 忽略畸形帧 */ }
       });
       es.onerror = () => {
         try { es.close(); } catch { /* 忽略 */ }
         if (eventSource === es) eventSource = null;
         clearTimeout(reconnectTimer);
+        if (!started) return;
         reconnectTimer = setTimeout(() => {
+          if (!started) return;
           void fetchSnapshot().then(applySnapshot).catch(() => {});
           connectEvents();
         }, 2500);
@@ -876,16 +1372,43 @@ NeigeClient.store = (() => {
     } catch { /* 离线兜底 */ }
   }
 
+  /**
+   * 停止共享 store：关闭 SSE 长连接并清理重连/Toast 定时器（插件热重载卸载时调用，杜绝连接泄露）。
+   * @returns {void}
+   */
+  function stop() {
+    // 1. 置停机标志，阻止任何在途回调重新建连。
+    started = false;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    clearTimeout(toastTimer);
+    toastTimer = null;
+    // 2. 主动关闭 EventSource、取消会话目录订阅并释放常驻秘书会话引用。
+    if (eventSource) {
+      try { eventSource.close(); } catch { /* 忽略关闭异常 */ }
+      eventSource = null;
+    }
+    if (sessionsListUnsub) {
+      try { sessionsListUnsub(); } catch { /* 忽略 */ }
+      sessionsListUnsub = null;
+    }
+    hostSessions = null;
+    releaseSecretaryRetention();
+  }
+
   async function start() {
     if (started) return;
     started = true;
     setState({ loading: true, error: null });
     try {
-      applySnapshot(await fetchSnapshot());
+      const snap = await fetchSnapshot();
+      if (!started) return;
+      applySnapshot(snap);
     } catch (err) {
+      if (!started) return;
       setState({ loading: false, error: String(err?.message || err) });
     } finally {
-      connectEvents();
+      if (started) connectEvents();
     }
   }
 
@@ -920,6 +1443,12 @@ NeigeClient.store = (() => {
         writeCachedSecretaryId(sid);
         if (json.snapshot) applySnapshot(json.snapshot);
         setState({ secretarySessionId: sid, secretaryLoading: false, secretaryError: null });
+        if (sid && hostSessions && !hostSessions.list?.getSnapshot?.()?.byId?.[sid] && typeof hostSessions.refresh === 'function') {
+          // 新建或刚恢复的秘书会话若尚未进客户端目录，主动拉一次 list 以便立即 retain。
+          void Promise.resolve(hostSessions.refresh()).then(() => syncSecretaryRetention()).catch(() => {});
+        } else {
+          syncSecretaryRetention();
+        }
         if (reset) showToast('已开启新的专属会话');
         return json.data;
       } catch (err) {
@@ -971,6 +1500,82 @@ NeigeClient.store = (() => {
     return state.snapshot?.settings?.persona === 'chairman' ? '总经办' : '御书房';
   }
 
+  /** 从资源地址推导默认显示文件名。 */
+  function previewNameOf(address) {
+    const clean = String(address || '').split(/[?#]/)[0];
+    const seg = clean.slice(clean.lastIndexOf('/') + 1);
+    try { return decodeURIComponent(seg) || '文件预览'; } catch { return seg || '文件预览'; }
+  }
+
+  /**
+   * 在内阁右侧分栏打开（或激活已有）文件预览标签页。
+   * @param {{address:string,line?:number}} spec 预览目标地址与可选行号。
+   * @returns {void}
+   */
+  function openPreview(spec) {
+    const address = String(spec?.address || '').trim();
+    if (!address) return;
+    const line = Number.isFinite(Number(spec?.line)) ? Number(spec.line) : null;
+    const existing = state.previewTabs.find((t) => t.address === address);
+    if (existing) {
+      const nextTabs = state.previewTabs.map((t) => (t.id === existing.id
+        ? { ...t, line, navSeq: (t.navSeq || 0) + 1 }
+        : t));
+      setState({ previewTabs: nextTabs, activePreviewId: existing.id, previewOpen: true });
+      return;
+    }
+    const id = `pv:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 6)}`;
+    const tab = { id, address, name: previewNameOf(address), line, reloadTick: 0, navSeq: 1 };
+    setState({
+      previewTabs: [...state.previewTabs, tab],
+      activePreviewId: id,
+      previewOpen: true,
+    });
+  }
+
+  function selectPreviewTab(id) {
+    if (!state.previewTabs.some((t) => t.id === id)) return;
+    setState({ activePreviewId: id, previewOpen: true });
+  }
+
+  function closePreviewTab(id) {
+    const idx = state.previewTabs.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    const nextTabs = state.previewTabs.filter((t) => t.id !== id);
+    if (nextTabs.length === 0) {
+      setState({ previewTabs: [], activePreviewId: null, previewOpen: false, previewFullscreen: false });
+      return;
+    }
+    const nextActive = state.activePreviewId === id
+      ? (nextTabs[Math.min(idx, nextTabs.length - 1)]?.id || nextTabs[0].id)
+      : state.activePreviewId;
+    setState({ previewTabs: nextTabs, activePreviewId: nextActive });
+  }
+
+  function closePreviewDock() {
+    setState({ previewOpen: false, previewFullscreen: false });
+  }
+
+  function togglePreviewDock() {
+    if (state.previewTabs.length === 0) return;
+    if (state.previewOpen) setState({ previewOpen: false, previewFullscreen: false });
+    else setState({ previewOpen: true, activePreviewId: state.activePreviewId || state.previewTabs[0].id });
+  }
+
+  function togglePreviewFullscreen() {
+    if (!state.previewOpen) return;
+    setState({ previewFullscreen: !state.previewFullscreen });
+  }
+
+  function reloadPreviewTab(id) {
+    const targetId = id || state.activePreviewId;
+    if (!targetId) return;
+    const nextTabs = state.previewTabs.map((t) => (t.id === targetId
+      ? { ...t, reloadTick: (t.reloadTick || 0) + 1 }
+      : t));
+    setState({ previewTabs: nextTabs });
+  }
+
   function openEditor(spec) { setState({ modalState: { kind: 'editor', spec } }); }
   function openCleanup(spec) { setState({ modalState: { kind: 'cleanup', spec } }); }
   function openSettings() { setState({ modalState: { kind: 'settings' } }); }
@@ -979,8 +1584,9 @@ NeigeClient.store = (() => {
   function getState() { return state; }
 
   return {
-    subscribe, getState, start, refresh, act, ensureSecretary, clearCachedSecretary, officeName,
+    subscribe, getState, start, stop, refresh, act, ensureSecretary, clearCachedSecretary, attachSessions, officeName,
     toast: showToast, openEditor, openCleanup, openSettings, closeModal,
+    openPreview, selectPreviewTab, closePreviewTab, closePreviewDock, togglePreviewDock, togglePreviewFullscreen, reloadPreviewTab,
   };
 })();
 
@@ -1004,6 +1610,13 @@ NeigeClient.useNeige = function useNeige() {
     openCleanup: NeigeClient.store.openCleanup,
     openSettings: NeigeClient.store.openSettings,
     closeModal: NeigeClient.store.closeModal,
+    openPreview: NeigeClient.store.openPreview,
+    selectPreviewTab: NeigeClient.store.selectPreviewTab,
+    closePreviewTab: NeigeClient.store.closePreviewTab,
+    closePreviewDock: NeigeClient.store.closePreviewDock,
+    togglePreviewDock: NeigeClient.store.togglePreviewDock,
+    togglePreviewFullscreen: NeigeClient.store.togglePreviewFullscreen,
+    reloadPreviewTab: NeigeClient.store.reloadPreviewTab,
   };
 };
 
@@ -1059,6 +1672,20 @@ NeigeClient.SealIcon = function SealIcon({ persona, size = 18 }) {
     h('path', { d: 'M16.5 10.5v7.5' }),
     h('path', { d: 'M4.5 18h15' }),
     h('path', { d: 'M3.5 20.5h17' }));
+};
+
+/** 左侧栏入口图标：实时订阅秘书提醒态，有反问/待定夺时亮呼吸红点，切在别的 DSH 会话也能一眼看到。 */
+NeigeClient.SidebarSealBadge = function SidebarSealBadge({ size = 18 }) {
+  const { snapshot } = NeigeClient.useNeige();
+  const persona = snapshot?.settings?.persona || 'emperor';
+  const hasAttn = Boolean(snapshot?.secretary?.attention);
+  return h('span', { className: 'ng-sidebar-icon-wrap', style: { position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } },
+    h(NeigeClient.SealIcon, { persona, size }),
+    hasAttn ? h('span', {
+      className: 'ng-sidebar-attn-dot',
+      title: snapshot.secretary.attention.message || '秘书有事商量',
+      'aria-label': '秘书有待回复提醒',
+    }) : null);
 };
 
 /** 归档清案图标（简洁线性收纳匣 SVG，替代原始 emoji）。 */
@@ -1155,12 +1782,17 @@ NeigeClient.helpers = {
     if (NeigeClient._uiWorkspace) return NeigeClient._uiWorkspace;
     try { return ctx?.get?.('uiWorkspace') ?? ctx?.uiWorkspace ?? null; } catch { return null; }
   },
-  openNativeSession(ctx, sessionId) {
-    if (!sessionId) return;
+  /**
+   * 跳转到 DSH 原生对话页打开指定会话或子代理对话。
+   * @param {object} ctx DSH 客户端上下文。
+   * @param {string|{parentSessionId:string,childSessionId:string,mode:'one-shot'|'continuable'|'unknown'}} sessionTarget 会话 ID 或子代理直连地址对象。
+   */
+  openNativeSession(ctx, sessionTarget) {
+    if (!sessionTarget) return;
     const uiWs = NeigeClient.helpers.getUiWorkspace(ctx);
     if (uiWs && typeof uiWs.openSession === 'function') {
       try {
-        uiWs.openSession(sessionId);
+        uiWs.openSession(sessionTarget);
         return;
       } catch (err) {
         NeigeClient.store.toast(`打开会话失败：${err?.message || err}`);
@@ -1189,6 +1821,30 @@ NeigeClient.P0Banner = function P0Banner({ snapshot, act }) {
       },
     }, L.pushTop) : null,
     h('button', { className: 'ng-btn ghost sm', onClick: () => void act('p0.dismiss', {}).catch(() => {}) }, '知道了'));
+};
+
+/** 秘书反问 / 待定夺全局吸顶提醒条（切在项目/编队/日程页或查看某 Worker 时一眼可见，一键跳回对话并消警）。 */
+NeigeClient.AttentionBanner = function AttentionBanner({ snapshot, act, visible, onGoChat }) {
+  const att = snapshot?.secretary?.attention;
+  if (!att || !visible) return null;
+  const persona = NeigeClient.helpers.personaOf(snapshot);
+  const L = NeigeClient.copy(persona);
+  const isUrgent = att.kind === 'question' || att.gesture === 'urgent';
+  const badge = att.kind === 'question' ? L.attentionQuestion : L.attentionPing;
+  const ack = () => void act('secretary.ackAttention', {}, { silent: true, skipVersion: true }).catch(() => {});
+  return h('div', { className: `ng-attn-bar${isUrgent ? ' urgent' : ''}`, role: 'status' },
+    h('span', { className: 'ng-attn-dot', 'aria-hidden': true }),
+    h('span', { className: `ng-tag ${isUrgent ? 'error' : 'warn'}` }, `${L.secretary} · ${badge}`),
+    h('span', { className: 'ng-grow ng-truncate', title: att.message }, att.message),
+    h('button', {
+      type: 'button',
+      className: 'ng-btn primary sm',
+      onClick: () => {
+        if (att.kind !== 'question') ack();
+        onGoChat?.();
+      },
+    }, '去回复 →'),
+    att.kind !== 'question' ? h('button', { type: 'button', className: 'ng-btn ghost sm', onClick: ack }, '知道了') : null);
 };
 
 /** 行内快捷打标组件：展示已有标签（点 × 移出）+ 点「＋ 标签」就地复用已有标签或回车新建。 */
@@ -1247,9 +1903,10 @@ NeigeClient.TagFilterBar = function TagFilterBar({ allTags = [], selected = [], 
     selected.length > 0 ? h('button', { type: 'button', className: 'ng-link', onClick: onClear }, '清空标签') : null);
 };
 
-/** 右侧栏：常驻可拖拽队列 + 底部折叠暂放区（支持按标签/项目/关键字筛选、快捷完成/重派与收起）。 */
-NeigeClient.StackRightRail = function StackRightRail({ ctx, onCollapse }) {
+/** 右侧栏：双 Tab「待处理（紧急/拍板/验收）」与「待开工（todo 队列，先交秘书聊再派）」；切回待处理或收起即休息边界。 */
+NeigeClient.StackRightRail = function StackRightRail({ ctx, onCollapse, onSwitchToChat }) {
   const { snapshot, loading, error, busy, act, refresh, openCleanup } = NeigeClient.useNeige();
+  const [railTab, setRailTab] = useState('pending'); // 'pending' | 'backlog'
   const [projFilter, setProjFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [tagFilter, setTagFilter] = useState([]);
@@ -1267,6 +1924,7 @@ NeigeClient.StackRightRail = function StackRightRail({ ctx, onCollapse }) {
   const toggleTag = (tag) => setTagFilter((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
 
   const indexed = useMemo(() => (snapshot?.stackOrder || []).map((ref, idx) => ({ ...H.stackItem(snapshot, ref), idx })), [snapshot]);
+  const allBacklog = useMemo(() => (snapshot?.tasks || []).filter((t) => !t.archived && t.status === 'todo'), [snapshot]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return indexed.filter((row) => {
@@ -1279,55 +1937,106 @@ NeigeClient.StackRightRail = function StackRightRail({ ctx, onCollapse }) {
       return true;
     });
   }, [indexed, projFilter, typeFilter, tagFilter, query, snapshot]);
+  const filteredBacklog = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return allBacklog.filter((t) => {
+      if (projFilter === '__direct__' && t.projectId) return false;
+      if (projFilter !== 'all' && projFilter !== '__direct__' && t.projectId !== projFilter) return false;
+      const effTags = H.effectiveTagsOf(snapshot, t, 'task');
+      if (!H.matchesTags(effTags, tagFilter)) return false;
+      if (q && !`${t.title} ${t.desc || ''} ${H.projectOf(snapshot, t.projectId)?.name || ''} ${effTags.join(' ')}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [allBacklog, projFilter, tagFilter, query, snapshot]);
 
   const toggleSelect = (key) => setSelectedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   const runAct = (action, args) => void act(action, args).catch(() => {});
+  const discussTodoTask = (task) => {
+    runAct('secretary.takeover', {
+      kind: 'task',
+      taskId: task.id,
+      mode: 'discuss_todo',
+      reason: '用户从待开工队列点选此项，请先简述范围、目录/分支与模型建议并请用户确认后再派发',
+    });
+    onSwitchToChat?.();
+  };
 
   if (loading && !snapshot) return h('div', { className: 'ng-root ng-rail' }, h('div', { className: 'ng-empty' }, '加载中…'));
   if (error && !snapshot) return h('div', { className: 'ng-root ng-rail' }, h('div', { className: 'ng-empty ng-err-text' }, error));
 
+  const isBacklogTab = railTab === 'backlog';
   const topRow = indexed[0];
-  const topHidden = topRow && !filtered.some((r) => r.key === topRow.key);
+  const nextBacklog = filteredBacklog[0] || allBacklog[0] || null;
+  const topHidden = !isBacklogTab && topRow && !filtered.some((r) => r.key === topRow.key);
   const laterRefs = snapshot?.laterOrder || [];
+  const baseListForProjCount = isBacklogTab ? allBacklog : indexed;
 
   return h('section', { className: 'ng-root ng-rail', 'data-ng-persona': persona, 'aria-label': L.railTitle },
     h('div', { className: 'ng-rail-head' },
       h('strong', { style: { fontSize: 13 } }, L.railTitle),
-      h('span', { className: 'ng-badge' }, indexed.length),
       snapshot?.metrics?.errorCount > 0 ? h('span', { className: 'ng-badge err' }, `异常 ${snapshot.metrics.errorCount}`) : null,
       h('div', { className: 'ng-row', style: { marginLeft: 'auto', gap: 4 } },
-        topRow ? h('button', {
+        !isBacklogTab && topRow ? h('button', {
           className: 'ng-btn primary sm',
           disabled: busy,
           title: `请${L.secretary}在对话中带我推进 #1：${topRow.title}`,
-          onClick: () => runAct('secretary.takeover', {
-            kind: topRow.ref.kind,
-            ...(topRow.ref.kind === 'requirement' ? { requirementId: topRow.ref.id } : { taskId: topRow.ref.id }),
-            mode: 'advance',
-            reason: topRow.reason || '',
-          }),
+          onClick: () => {
+            runAct('secretary.takeover', {
+              kind: topRow.ref.kind,
+              ...(topRow.ref.kind === 'requirement' ? { requirementId: topRow.ref.id } : { taskId: topRow.ref.id }),
+              mode: 'advance',
+              reason: topRow.reason || '',
+            });
+            onSwitchToChat?.();
+          },
         }, '推进 #1') : null,
+        isBacklogTab && indexed.length === 0 && nextBacklog ? h('button', {
+          className: 'ng-btn primary sm',
+          disabled: busy,
+          title: `待处理已清零，请${L.secretary}先聊下一项：${nextBacklog.title}`,
+          onClick: () => discussTodoTask(nextBacklog),
+        }, L.discussNext) : null,
         h('button', { className: 'ng-icon-btn', style: { width: 25, height: 25, border: 0 }, title: L.cleanupTitle, 'aria-label': L.cleanupTitle, onClick: () => openCleanup({ scope: 'stack' }) }, h(NeigeClient.ArchiveIcon, { size: 14 })),
         h('button', { className: 'ng-btn ghost sm', disabled: busy, onClick: () => void refresh() }, '刷新'),
         onCollapse ? h('button', { className: 'ng-icon-btn', style: { width: 24, height: 24 }, title: '收起右侧栏', 'aria-label': '收起右侧栏', onClick: onCollapse }, '⇥') : null)),
 
-    h('div', { className: 'ng-rail-filters' },
+    h('div', { className: 'ng-rail-tabs', role: 'tablist', 'aria-label': '右侧队列切换' },
+      h('button', {
+        type: 'button',
+        role: 'tab',
+        'aria-selected': !isBacklogTab,
+        className: `ng-rail-tab${!isBacklogTab ? ' active' : ''}`,
+        onClick: () => setRailTab('pending'),
+      },
+        h('span', null, L.railTabPending),
+        h('span', { className: `ng-badge${snapshot?.metrics?.errorCount > 0 ? ' err' : ''}` }, indexed.length)),
+      h('button', {
+        type: 'button',
+        role: 'tab',
+        'aria-selected': isBacklogTab,
+        className: `ng-rail-tab${isBacklogTab ? ' active' : ''}`,
+        onClick: () => setRailTab('backlog'),
+      },
+        h('span', null, L.railTabBacklog),
+        h('span', { className: 'ng-badge' }, allBacklog.length))),
+
+    h('div', { className: `ng-rail-filters${isBacklogTab ? ' single' : ''}` },
       h('select', { className: 'ng-select', value: projFilter, onChange: (e) => setProjFilter(e.target.value), 'aria-label': '按项目筛选' },
-        h('option', { value: 'all' }, `全部项目 (${indexed.length})`),
-        h('option', { value: '__direct__' }, `直属任务 (${indexed.filter((r) => !r.projectId).length})`),
+        h('option', { value: 'all' }, `全部项目 (${baseListForProjCount.length})`),
+        h('option', { value: '__direct__' }, `直属任务 (${baseListForProjCount.filter((r) => !r.projectId).length})`),
         (snapshot?.projects || []).map((p) => {
-          const cnt = indexed.filter((r) => r.projectId === p.id).length;
+          const cnt = baseListForProjCount.filter((r) => r.projectId === p.id).length;
           return h('option', { key: p.id, value: p.id }, `${p.short || p.name} (${cnt})`);
         })),
-      h('select', { className: 'ng-select', value: typeFilter, onChange: (e) => setTypeFilter(e.target.value), 'aria-label': '按类型筛选' },
+      !isBacklogTab ? h('select', { className: 'ng-select', value: typeFilter, onChange: (e) => setTypeFilter(e.target.value), 'aria-label': '按类型筛选' },
         h('option', { value: 'all' }, L.typeLabels.all),
         h('option', { value: 'error' }, L.typeLabels.error),
         h('option', { value: 'decision' }, L.typeLabels.decision),
         h('option', { value: 'review' }, L.typeLabels.review),
-        h('option', { value: 'shaping' }, L.typeLabels.shaping))),
+        h('option', { value: 'shaping' }, L.typeLabels.shaping)) : null),
 
     h('div', { className: 'ng-rail-search' },
-      h('input', { className: 'ng-input ng-input-sm', value: query, onChange: (e) => setQuery(e.target.value), placeholder: L.railSearch }),
+      h('input', { className: 'ng-input ng-input-sm', value: query, onChange: (e) => setQuery(e.target.value), placeholder: isBacklogTab ? L.railBacklogSearch : L.railSearch }),
       allTags.length > 0 ? h('div', { style: { marginTop: 6 } },
         h(NeigeClient.TagFilterBar, { allTags, selected: tagFilter, onToggle: toggleTag, onClear: () => setTagFilter([]) })) : null),
 
@@ -1335,14 +2044,43 @@ NeigeClient.StackRightRail = function StackRightRail({ ctx, onCollapse }) {
       h('span', { className: 'ng-truncate' }, `${L.topBadge}：${topRow.title}`),
       h('button', { className: 'ng-link', onClick: () => { setProjFilter('all'); setTypeFilter('all'); setTagFilter([]); setQuery(''); } }, '查看全部')) : null,
 
-    selectedKeys.length > 0 ? h('div', { className: 'ng-batch' },
+    !isBacklogTab && selectedKeys.length > 0 ? h('div', { className: 'ng-batch' },
       h('span', null, `已选 ${selectedKeys.length} 项`),
       h('button', { className: 'ng-btn sm', disabled: busy, onClick: () => { runAct('stack.moveToLater', { keys: selectedKeys }); setSelectedKeys([]); } }, L.batchLater),
       h('button', { className: 'ng-link', onClick: () => setSelectedKeys([]) }, '取消')) : null,
 
     h('div', { className: 'ng-rail-scroll' },
-      filtered.length > 0
-        ? filtered.map((row) => {
+      isBacklogTab
+        ? (filteredBacklog.length > 0
+          ? filteredBacklog.map((t, idx) => {
+            const proj = H.projectOf(snapshot, t.projectId);
+            const effTags = H.effectiveTagsOf(snapshot, t, 'task');
+            const isOpen = expandedKey === `todo:${t.id}`;
+            return h('article', { key: t.id, className: `ng-scard${idx === 0 && indexed.length === 0 ? ' top' : ''}` },
+              h('div', { className: 'ng-scard-r1' },
+                h('span', { className: 'ng-scard-idx' }, `#${idx + 1}`),
+                h('button', {
+                  className: 'ng-scard-title ng-truncate',
+                  title: '展开查看详情',
+                  onClick: () => setExpandedKey((k) => (k === `todo:${t.id}` ? null : `todo:${t.id}`)),
+                }, t.title)),
+              t.desc ? h('div', { className: 'ng-scard-r2 ng-truncate', style: { marginLeft: 0 } }, t.desc) : null,
+              isOpen ? h('div', { className: 'ng-scard-detail', style: { marginLeft: 0 } },
+                h('div', { className: 'ng-muted', style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, t.desc || '暂无详细说明'),
+                t.worktreeBranch ? h('div', { className: 'ng-muted', style: { marginTop: 4 } }, `分支：${t.worktreeBranch}`) : null,
+                h('div', { className: 'ng-row', style: { gap: 5, marginTop: 6 } },
+                  h('button', { className: 'ng-btn primary sm', disabled: busy, onClick: () => discussTodoTask(t) }, L.discussTodo),
+                  h('button', { className: 'ng-btn ghost sm', disabled: busy, onClick: () => runAct('task.dispatch', { taskId: t.id }) }, L.directDispatch))) : null,
+              h('div', { className: 'ng-scard-r3', style: { marginLeft: 0, marginTop: 6 } },
+                h('span', { className: 'ng-proj-chip' }, proj ? (proj.short || proj.name) : '直属'),
+                effTags.slice(0, 2).map((tag) => h('span', { key: tag, className: 'ng-proj-chip' }, `#${tag}`)),
+                h('span', { className: 'ng-scard-ops' },
+                  h('button', { className: 'ng-btn primary sm', style: { height: 22, padding: '0 8px', fontSize: 11.5 }, disabled: busy, onClick: () => discussTodoTask(t) }, L.discussTodo),
+                  h('button', { className: 'ng-link', disabled: busy, title: '跳过秘书直接派发 Worker', onClick: () => runAct('task.dispatch', { taskId: t.id }) }, L.directDispatch))));
+          })
+          : h('div', { className: 'ng-empty' }, allBacklog.length === 0 ? L.railBacklogEmpty : `当前筛选 0 项 · 全部 ${allBacklog.length} 项`))
+        : (filtered.length > 0
+          ? filtered.map((row) => {
           const isTop = row.idx === 0;
           const isOpen = expandedKey === row.key;
           const proj = H.projectOf(snapshot, row.projectId);
@@ -1355,12 +2093,15 @@ NeigeClient.StackRightRail = function StackRightRail({ ctx, onCollapse }) {
           const failedCmd = !isReq ? H.failedCommandOf(snapshot, row.ref.id) : null;
           const canRestart = !isReq && ['error', 'interrupted'].includes(row.entity?.status);
           const canComplete = !isReq && ['review', 'candidate_acceptance', 'waiting_decision'].includes(row.entity?.status);
-          const advanceThis = () => runAct('secretary.takeover', {
-            kind: row.ref.kind,
-            ...(isReq ? { requirementId: row.ref.id } : { taskId: row.ref.id }),
-            mode: canRestart || failedCmd ? 'takeover' : 'advance',
-            reason: dec?.blocker || run?.errorDetail || run?.stepNote || row.reason || '',
-          });
+          const advanceThis = () => {
+            runAct('secretary.takeover', {
+              kind: row.ref.kind,
+              ...(isReq ? { requirementId: row.ref.id } : { taskId: row.ref.id }),
+              mode: canRestart || failedCmd ? 'takeover' : 'advance',
+              reason: dec?.blocker || run?.errorDetail || run?.stepNote || row.reason || '',
+            });
+            onSwitchToChat?.();
+          };
           const detailText = isReq
             ? [
               row.entity?.outcome || '',
@@ -1408,9 +2149,18 @@ NeigeClient.StackRightRail = function StackRightRail({ ctx, onCollapse }) {
                 canComplete ? h('button', { className: 'ng-link', disabled: busy, onClick: () => runAct('task.update', { taskId: row.ref.id, status: 'done' }) }, '完成') : null,
                 h('button', { className: 'ng-link', disabled: busy, onClick: () => runAct('stack.moveToLater', { keys: [row.key] }) }, '暂放'))));
         })
-        : h('div', { className: 'ng-empty' }, indexed.length === 0 ? L.railEmpty : `当前筛选 0 项 · 全部 ${indexed.length} 项`)),
+          : h('div', { className: 'ng-empty' },
+            indexed.length === 0
+              ? h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 } },
+                h('span', null, L.railEmpty),
+                allBacklog.length > 0 ? h('button', {
+                  type: 'button',
+                  className: 'ng-btn sm',
+                  onClick: () => setRailTab('backlog'),
+                }, `查看${L.railTabBacklog} (${allBacklog.length}) →`) : null)
+              : `当前筛选 0 项 · 全部 ${indexed.length} 项`))),
 
-    h('div', { className: 'ng-later' },
+    !isBacklogTab ? h('div', { className: 'ng-later' },
       h('button', { className: 'ng-later-head', onClick: () => setShowLater((v) => !v) },
         h('span', null, L.laterTitle),
         h('span', { className: 'ng-badge' }, laterRefs.length),
@@ -1425,7 +2175,7 @@ NeigeClient.StackRightRail = function StackRightRail({ ctx, onCollapse }) {
               h('span', { className: 'ng-grow ng-truncate' }, item.title),
               h('button', { className: 'ng-link', disabled: busy, onClick: () => runAct('stack.restoreFromLater', { kind: ref.kind, id: ref.id }) }, L.restoreAction));
           })
-          : h('div', { className: 'ng-empty', style: { padding: '12px' } }, L.laterEmpty)) : null));
+          : h('div', { className: 'ng-empty', style: { padding: '12px' } }, L.laterEmpty)) : null) : null);
 };
 
 /** 统一手动编辑弹窗（项目 / 需求 / 任务，支持勾选 DSH 真实工作区）。 */
@@ -1694,157 +2444,2448 @@ NeigeClient.SettingsModal = function SettingsModal() {
           h(NeigeClient.SettingsSection, { compact: true })))));
 };
 
+/**
+ * 内阁右侧停靠多标签文件预览面板（对标 DSH 原生右侧栏：边看预览边在左侧对话）：
+ * - 支持多文件标签页切换与独立关闭、左侧拖拽自由调宽（持久化宽度）、全屏展开；
+ * - 支持 HTML 沙箱完整高度渲染与源码切换、图片自适应、PDF 内嵌、代码/文本行号定位滚动。
+ */
+NeigeClient.PreviewDockPanel = function PreviewDockPanel() {
+  const {
+    previewTabs, activePreviewId, previewOpen, previewFullscreen,
+    selectPreviewTab, closePreviewTab, closePreviewDock, togglePreviewFullscreen, reloadPreviewTab, toast,
+  } = NeigeClient.useNeige();
+
+  const [dockWidth, setDockWidth] = useState(() => {
+    try {
+      const saved = Number(typeof localStorage !== 'undefined' && localStorage.getItem('neige:previewWidth:v1'));
+      if (Number.isFinite(saved) && saved >= 360 && saved <= 1400) return saved;
+    } catch { /* 忽略 */ }
+    return typeof window !== 'undefined' ? Math.max(460, Math.min(760, Math.round(window.innerWidth * 0.46))) : 620;
+  });
+  const [resizing, setResizing] = useState(false);
+  const [metaByKey, setMetaByKey] = useState({});
+  const [htmlModeById, setHtmlModeById] = useState({});
+  const hitLineRef = useRef(null);
+
+  const activeTab = useMemo(
+    () => (previewTabs || []).find((t) => t.id === activePreviewId) || (previewTabs || [])[0] || null,
+    [previewTabs, activePreviewId],
+  );
+  const fetchKey = activeTab ? `${activeTab.address}#${activeTab.reloadTick || 0}` : '';
+  const entry = fetchKey ? metaByKey[fetchKey] : null;
+
+  // 1. 按当前激活标签与刷新计数加载元数据/文本内容。
+  useEffect(() => {
+    if (!previewOpen || !activeTab || !fetchKey) return undefined;
+    if (entry && (entry.loading || entry.data)) return undefined;
+    let alive = true;
+    setMetaByKey((prev) => ({ ...prev, [fetchKey]: { loading: true, data: null, error: null } }));
+    fetch(`/api/neige/preview?mode=meta&address=${encodeURIComponent(activeTab.address)}`, { cache: 'no-store' })
+      .then(async (res) => {
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);
+        return json.data;
+      })
+      .then((data) => {
+        if (!alive) return;
+        setMetaByKey((prev) => ({ ...prev, [fetchKey]: { loading: false, data, error: null } }));
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setMetaByKey((prev) => ({ ...prev, [fetchKey]: { loading: false, data: null, error: String(e?.message || e) } }));
+      });
+    return () => { alive = false; };
+  }, [previewOpen, activeTab?.id, fetchKey]);
+
+  // 2. 全屏状态下按 Esc 退出全屏（保留停靠预览不误关）。
+  useEffect(() => {
+    if (!previewOpen || !previewFullscreen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        togglePreviewFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewOpen, previewFullscreen, togglePreviewFullscreen]);
+
+  // 3. 文本/代码带目标行号时自动居中滚动到对应行。
+  useEffect(() => {
+    if (!previewOpen || !activeTab?.line || !entry?.data?.isText) return;
+    const el = hitLineRef.current;
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'center' });
+    }
+  }, [previewOpen, activeTab?.id, activeTab?.line, activeTab?.navSeq, Boolean(entry?.data?.isText)]);
+
+  if (!previewOpen || !activeTab) return null;
+
+  const startResize = (e) => {
+    if (previewFullscreen) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = dockWidth;
+    const maxW = Math.max(460, Math.round((window.innerWidth || 1440) * 0.8));
+    let latestW = startW;
+    setResizing(true);
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.userSelect = 'none';
+    const onMove = (ev) => {
+      latestW = Math.round(Math.max(360, Math.min(maxW, startW + (startX - ev.clientX))));
+      setDockWidth(latestW);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.style.userSelect = prevSelect;
+      setResizing(false);
+      try { if (typeof localStorage !== 'undefined') localStorage.setItem('neige:previewWidth:v1', String(latestW)); } catch { /* 忽略 */ }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const meta = entry?.data || null;
+  const loading = Boolean(entry?.loading || !entry);
+  const err = entry?.error || null;
+  const rawUrl = `/api/neige/preview?address=${encodeURIComponent(activeTab.address)}&_r=${activeTab.reloadTick || 0}`;
+  const ext = (meta?.ext || activeTab.name.slice(activeTab.name.lastIndexOf('.')) || '').toLowerCase();
+  const isHtml = ext === '.html' || ext === '.htm';
+  const isImage = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(ext);
+  const isPdf = ext === '.pdf';
+  const htmlMode = htmlModeById[activeTab.id] || 'render';
+  const targetLine = Number.isFinite(Number(activeTab.line)) ? Number(activeTab.line) : null;
+
+  const copyPath = () => {
+    const txt = meta?.absolutePath || activeTab.address;
+    if (!txt) return;
+    if (navigator?.clipboard?.writeText) {
+      void navigator.clipboard.writeText(txt).then(() => toast('已复制文件路径')).catch(() => {});
+    }
+  };
+
+  const renderBody = () => {
+    if (loading) return h('div', { className: 'ng-prev-state' }, '正在加载预览…');
+    if (err) {
+      return h('div', { className: 'ng-prev-state err' },
+        h('div', null, `预览加载失败：${err}`),
+        h('button', { type: 'button', className: 'ng-btn primary sm', onClick: () => reloadPreviewTab(activeTab.id) }, '重试'));
+    }
+    if (!meta) return null;
+    if (isHtml && htmlMode === 'render') {
+      return h('iframe', {
+        key: `${rawUrl}:render`,
+        className: 'ng-prev-iframe',
+        src: rawUrl,
+        sandbox: 'allow-scripts allow-forms allow-modals allow-popups',
+        title: meta.name,
+      });
+    }
+    if (isImage) {
+      return h('div', { className: 'ng-prev-img-wrap' },
+        h('img', { src: rawUrl, alt: meta.name, className: 'ng-prev-img' }));
+    }
+    if (isPdf) {
+      return h('iframe', {
+        key: `${rawUrl}:pdf`,
+        className: 'ng-prev-iframe',
+        src: rawUrl,
+        title: meta.name,
+      });
+    }
+    if (meta.isText && typeof meta.text === 'string') {
+      const lines = meta.text.split(/\r?\n/);
+      return h('div', { className: 'ng-prev-code-wrap' },
+        h('pre', { className: 'ng-prev-code' },
+          lines.map((lineText, idx) => {
+            const ln = idx + 1;
+            const isHit = targetLine === ln;
+            return h('div', {
+              key: ln,
+              ref: isHit ? hitLineRef : undefined,
+              className: `ng-prev-line${isHit ? ' hit' : ''}`,
+            },
+              h('span', { className: 'ng-prev-ln' }, ln),
+              h('span', { className: 'ng-prev-lt' }, lineText || ' '));
+          })));
+    }
+    return h('div', { className: 'ng-prev-state' },
+      h('div', null, `该文件类型为二进制（${meta.mime}，${Math.round((meta.bytes || 0) / 1024)} KB），不支持内联文本预览。`),
+      h('a', { className: 'ng-btn primary sm', href: rawUrl, target: '_blank', rel: 'noopener noreferrer' }, '新标签页打开 / 下载'));
+  };
+
+  return h('aside', {
+    className: `ng-prev-dock${previewFullscreen ? ' fullscreen' : ''}${resizing ? ' is-resizing' : ''}`,
+    style: previewFullscreen ? undefined : { width: dockWidth },
+    'aria-label': '文件预览侧边栏',
+  },
+    !previewFullscreen ? h('div', {
+      className: 'ng-prev-resizer',
+      title: '左右拖动调节预览宽度',
+      onMouseDown: startResize,
+    }) : null,
+    h('div', { className: 'ng-prev-tabbar' },
+      h('div', { className: 'ng-prev-tabs', role: 'tablist' },
+        previewTabs.map((tab) => {
+          const isAct = tab.id === activeTab.id;
+          return h('div', {
+            key: tab.id,
+            role: 'tab',
+            'aria-selected': isAct,
+            className: `ng-prev-tab${isAct ? ' active' : ''}`,
+            title: tab.name,
+            onClick: () => selectPreviewTab(tab.id),
+            onMouseDown: (e) => { if (e.button === 1) { e.preventDefault(); closePreviewTab(tab.id); } },
+          },
+            h('span', { className: 'ng-prev-tab-name ng-truncate' }, tab.name),
+            h('button', {
+              type: 'button',
+              className: 'ng-prev-tab-x',
+              title: '关闭标签页',
+              'aria-label': `关闭 ${tab.name}`,
+              onClick: (e) => { e.stopPropagation(); closePreviewTab(tab.id); },
+            }, '×'));
+        })),
+      h('div', { className: 'ng-prev-actions' },
+        isHtml ? h('div', { className: 'ng-seg' },
+          h('button', {
+            type: 'button',
+            className: htmlMode === 'render' ? 'active' : '',
+            onClick: () => setHtmlModeById((p) => ({ ...p, [activeTab.id]: 'render' })),
+          }, '预览'),
+          h('button', {
+            type: 'button',
+            className: htmlMode === 'source' ? 'active' : '',
+            onClick: () => setHtmlModeById((p) => ({ ...p, [activeTab.id]: 'source' })),
+          }, '源码')) : null,
+        h('button', { type: 'button', className: 'ng-icon-btn sm', title: '刷新预览', onClick: () => reloadPreviewTab(activeTab.id) }, '↻'),
+        h('a', { className: 'ng-icon-btn sm', href: rawUrl, target: '_blank', rel: 'noopener noreferrer', title: '在新标签页打开' }, '↗'),
+        h('button', {
+          type: 'button',
+          className: 'ng-icon-btn sm',
+          title: previewFullscreen ? '退出全屏 (Esc)' : '全屏预览',
+          onClick: togglePreviewFullscreen,
+        }, previewFullscreen ? '⤡' : '⤢'),
+        h('button', { type: 'button', className: 'ng-icon-btn sm', title: '收起预览栏', onClick: closePreviewDock }, '✕'))),
+    meta?.absolutePath ? h('div', { className: 'ng-prev-pathbar' },
+      h('button', {
+        type: 'button',
+        className: 'ng-prev-path ng-mono ng-truncate',
+        title: `${meta.absolutePath}（点击复制路径）`,
+        onClick: copyPath,
+      }, meta.absolutePath),
+      targetLine ? h('span', { className: 'ng-prev-line-badge ng-mono' }, `L${targetLine}`) : null) : null,
+    h('div', { className: 'ng-prev-body' }, renderBody()));
+};
+
 NeigeClient.Toast = function Toast() {
   const { toast } = NeigeClient.useNeige();
   if (!toast) return null;
   return h(NeigeClient.Portal, null, h('div', { className: 'ng-root ng-toast', role: 'status' }, toast));
 };
 
-    /* ===== src/client/pixel-world.js ===== */
+    /* ===== src/client/pixel-layout.js ===== */
 /**
- * 像素皇宫（御书房·首辅）/ 像素公司（总经办·秘书）实时伴随舞台 + 方案 A 原地原生会话内阁条：
- * 1. 纯客户端实时投影真实 snapshot.runs / tasks / stackOrder，零额外 Token；
- * 2. 7 种职责身份自动识别（现代岗位 × 古代官职），脚下高清两行名牌（职责徽章 + 任务标题），头顶实时动作气泡；
- * 3. 75/15/10 常用度比例：顶部薄中枢、动态伸缩汇报区（零待办自动收窄让位）、主角并发工位区、底边 10% 低频设施条；
- * 4. 三档自适应（收起 32px 胶囊 / 伴随 186px / 全景 300px）+ 自由拖拽调高，收起态停止 Canvas 绘制零开销。
+ * 像素殿 / 像素厅纯逻辑布局与席位分配模块：
+ * - 角色识别、主题皮肤解析与偏好持久化
+ * - 活跃会话演员推导（按任务级 key 固定身份）
+ * - 动态工位数计算（computeRequiredPods）与稳定席位分配器（allocateSeats）：
+ *   去红毯奏报的任务仍保留其固定工位号，彻底杜绝缩表叠罗汉与反复换桌
+ * - 南侧贴底锚定 + 自下而上动态扩张大平层生成器（窄屏自适应 3 列、宽屏 4 列）
  */
+(() => {
+  NeigeClient.PIXEL_ASSET_VER = 'v10';
+  NeigeClient.WALK_CYCLE = [1, 0, 2, 0]; // 经典 4 拍 RPG 步态循环：迈左脚 → 回中 → 迈右脚 → 回中
 
-NeigeClient.WORKER_ROLES = [
-  { key: 'frontend', mod: '前端开发', emp: '工部·营造郎', color: '#3b82f6', kw: ['前端', '页面', '样式', 'css', 'ui', '按钮', '布局', '侧栏', '图标', 'react', 'vue', '组件', '面板'] },
-  { key: 'design',   mod: 'UI 设计师', emp: '尚衣局·画师', color: '#a855f7', kw: ['设计', '视觉', '海报', '原型', '画', '配色', '美工', 'logo', '图标'] },
-  { key: 'arch',     mod: '架构师',   emp: '翰林院·学士', color: '#6366f1', kw: ['架构', '方案', '评审', '协议', '重构', '隔离', '权限', '拆分', '策略'] },
-  { key: 'qa',       mod: '测试运维', emp: '刑部·提刑官', color: '#10b981', kw: ['测试', '单测', '回归', '排查', 'bug', '报错', '部署', '运维', '热重载', '验收', '核验'] },
-  { key: 'research', mod: '调研分析', emp: '锦衣卫·探马', color: '#0ea5e9', kw: ['调研', '盘点', '竞品', '分析', '梳理', '对比', '查一下', '文档'] },
-  { key: 'biz',      mod: '商务运营', emp: '鸿胪寺·主簿', color: '#eab308', kw: ['报价', '合同', '供应商', '商务', '运营', '回访', '采购', '客户', '外包'] },
-  { key: 'backend',  mod: '后端开发', emp: '户部·度支郎', color: '#e07a5f', kw: ['后端', '接口', 'api', '数据库', '支付', '回调', '登录', '服务', '中转', '容灾', '构建'] },
-];
+  /** 可切换主秘书像素形象目录（所有扩展形象均采用统一 4×3 12 帧同源精灵表契约，支持零切换抖动）。 */
+  NeigeClient.SECRETARY_SKINS = [
+    { id: 'default',  label: '默认秘书', empLabel: '默认首辅', desc: '随工作台风格切换（现代女秘书 / 朝堂朱袍首辅）', file: null },
+    { id: 'ol-heisi', label: '黑丝秘书', empLabel: '黑丝秘书', desc: '知性长发黑丝高跟 OL 精英秘书',                 file: 'secretary-ol-heisi-full.png' },
+    { id: 'whale',    label: '大肥鱼',   empLabel: '大肥鱼',   desc: '蓝发鲸鳍鲸尾女仆装 DeepSeek 娘（爱吃白饭）',   file: 'secretary-whale-full.png' },
+  ];
 
-/**
- * 根据任务规则名、标签、标题与描述自动识别职责身份（零额外 Token）。
- * @param {object|null} task 任务实体。
- * @param {object|null} run 最新执行记录。
- * @returns {{key:string,mod:string,emp:string,color:string}} 匹配的职责身份对象。
- */
-NeigeClient.detectWorkerRole = function detectWorkerRole(task, run) {
-  const hay = [
-    run?.requestedModel?.ruleName || '',
-    Array.isArray(task?.tags) ? task.tags.join(' ') : '',
-    task?.title || '',
-    task?.desc || '',
-  ].join(' ').toLowerCase();
-  for (const r of NeigeClient.WORKER_ROLES) {
-    if (r.kw.some((k) => hay.includes(k))) return r;
+  /**
+   * 按用户所选形象与当前人格解析主秘书精灵表文件名。
+   * @param {string|undefined} skinId 形象 ID（default | ol-heisi | whale）。
+   * @param {string|undefined} persona 当前人格（emperor | chairman）。
+   * @returns {{id:string,label:string,file:string}} 规范化的形象信息与文件名。
+   */
+  NeigeClient.resolveSecretarySkin = function resolveSecretarySkin(skinId, persona) {
+    const isEmp = persona === 'emperor';
+    const found = NeigeClient.SECRETARY_SKINS.find((s) => s.id === skinId) || NeigeClient.SECRETARY_SKINS[0];
+    const basePrefix = isEmp ? 'emperor' : 'modern';
+    return {
+      id: found.id,
+      label: isEmp ? (found.empLabel || found.label) : found.label,
+      desc: found.desc,
+      file: found.file || `${basePrefix}-secretary-full.png`,
+    };
+  };
+
+  NeigeClient.TIME_PALETTES = [
+    { label: '🌙 深夜暖灯', winMode: 'night', lampAlpha: 0.24, windowGlow: 'rgba(110, 175, 255, 0.08)', tint: 'rgba(10, 14, 28, 0.12)' },
+    { label: '🌇 晚霞朝晖', winMode: 'day',   lampAlpha: 0.14, windowGlow: 'rgba(255, 178, 100, 0.13)', tint: 'rgba(195, 96, 48, 0.06)' },
+    { label: '☀️ 晴朗白昼', winMode: 'day',   lampAlpha: 0.05, windowGlow: 'rgba(255, 246, 215, 0.11)', tint: 'rgba(255, 250, 238, 0.03)' },
+  ];
+
+  // 工种定义 + 多形象变体池（每个工种支持 base 4x8 主表 + extra 4x4 扩展表混合抽样，按 taskId 稳定哈希分配，避免同工种全员撞脸）。
+  NeigeClient.WORKER_ROLES = [
+    {
+      key: 'frontend', spriteIdx: 1, mod: '前端开发', emp: '工部·营造郎', color: '#3b82f6',
+      variants: [{ sheet: 'base', row: 1 }, { sheet: 'extra', row: 0 }],
+      kw: ['前端', '页面', '样式', 'css', 'ui', '按钮', '布局', '侧栏', '图标', 'react', 'vue', '组件', '面板', '小程序'],
+    },
+    {
+      key: 'design', spriteIdx: 3, mod: 'UI 设计师', emp: '尚衣局·画师', color: '#a855f7',
+      variants: [{ sheet: 'base', row: 3 }, { sheet: 'extra', row: 2 }],
+      kw: ['设计', '视觉', '海报', '原型', '画', '配色', '美工', 'logo', '像素', '动画', '精灵'],
+    },
+    {
+      key: 'arch', spriteIdx: 4, mod: '架构师', emp: '翰林院·学士', color: '#6366f1',
+      variants: [{ sheet: 'base', row: 4 }, { sheet: 'extra', row: 2 }],
+      kw: ['架构', '方案', '评审', '协议', '重构', '隔离', '权限', '拆分', '策略', '选型'],
+    },
+    {
+      key: 'qa', spriteIdx: 5, mod: '测试运维', emp: '刑部·提刑官', color: '#10b981',
+      variants: [{ sheet: 'base', row: 5 }, { sheet: 'extra', row: 1 }],
+      kw: ['测试', '单测', '回归', '排查', 'bug', '报错', '部署', '运维', '热重载', '验收', '核验', '资质'],
+    },
+    {
+      key: 'research', spriteIdx: 6, mod: '调研分析', emp: '锦衣卫·探马', color: '#0ea5e9',
+      variants: [{ sheet: 'extra', row: 1 }, { sheet: 'base', row: 6 }],
+      kw: ['调研', '盘点', '竞品', '分析', '梳理', '对比', '查一下', '文档'],
+    },
+    {
+      key: 'biz', spriteIdx: 6, mod: '商务运营', emp: '鸿胪寺·主簿', color: '#eab308',
+      variants: [{ sheet: 'extra', row: 3 }, { sheet: 'base', row: 6 }],
+      kw: ['报价', '合同', '供应商', '商务', '运营', '回访', '采购', '客户', '外包', '广告', '资讯'],
+    },
+    {
+      key: 'backend', spriteIdx: 2, mod: '后端开发', emp: '户部·度支郎', color: '#e07a5f',
+      variants: [{ sheet: 'base', row: 2 }, { sheet: 'extra', row: 1 }, { sheet: 'extra', row: 3 }],
+      kw: ['后端', '接口', 'api', '数据库', '支付', '回调', '登录', '服务', '中转', '容灾', '构建'],
+    },
+  ];
+
+  /** 对任务 ID 做确定性短哈希，用于在同一工种的多形象变体中稳定选型。 */
+  function hashSeed(str) {
+    const s = String(str || '');
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
   }
-  if (!task?.workspaceId && !task?.cwd && !run?.cwd) return NeigeClient.WORKER_ROLES[5];
-  return NeigeClient.WORKER_ROLES[6];
-};
 
-/**
- * 提取当前任务/Run 处于展示态的活跃像素演员列表（仅未归档且非已结案任务，结案后自动挥手退场）。
- * @param {object|null} snapshot 最新账本快照。
- * @returns {{actors:Array<object>,laterCount:number,externalCount:number,maxConcurrent:number}} 演员与低频设施计数。
- */
-NeigeClient.derivePixelActors = function derivePixelActors(snapshot) {
-  if (!snapshot) return { actors: [], laterCount: 0, externalCount: 0, maxConcurrent: 4 };
-  const tasks = snapshot.tasks || [];
-  const runs = snapshot.runs || [];
-  const latestRunByTask = new Map();
-  for (const r of runs) {
-    if (r.archived) continue;
-    const prev = latestRunByTask.get(r.taskId);
-    if (!prev || (r.attempt || 1) > (prev.attempt || 1)) latestRunByTask.set(r.taskId, r);
-  }
+  /** 为工种与具体任务选出稳定的精灵表来源与行号（同时附带 base 表兜底行号，严禁跨表错行）。 */
+  NeigeClient.pickWorkerSprite = function pickWorkerSprite(role, taskId) {
+    const fallbackBaseRow = Math.max(1, Math.min(6, Number(role?.spriteIdx) || 2));
+    const list = Array.isArray(role?.variants) && role.variants.length > 0
+      ? role.variants
+      : [{ sheet: 'base', row: fallbackBaseRow }];
+    const picked = list[hashSeed(taskId) % list.length];
+    return {
+      sheet: picked.sheet === 'extra' ? 'extra' : 'base',
+      row: picked.row,
+      fallbackBaseRow,
+    };
+  };
 
-  const stackTaskIds = new Set((snapshot.stackOrder || []).filter((ref) => ref.kind === 'task').map((ref) => ref.id));
-  const actors = [];
-  for (const t of tasks) {
-    if (t.archived || ['done', 'cancelled', 'promoted'].includes(t.status)) continue;
-    const run = latestRunByTask.get(t.id) || null;
-    const isWorking = t.status === 'running' || (run && ['running', 'paused'].includes(run.status) && !['waiting_decision', 'error', 'interrupted', 'review', 'candidate_acceptance'].includes(t.status));
-    const isReporting = ['error', 'interrupted', 'waiting_decision', 'review', 'candidate_acceptance'].includes(t.status)
-      || (run && ['error', 'interrupted'].includes(run.status))
-      || stackTaskIds.has(t.id);
-    if (!isWorking && !isReporting) continue;
+  NeigeClient.PIXEL_THEME_PRESETS = [
+    { id: 'auto',            label: '随风格自动', desc: '朝堂配朱砂暗金，现代配深空暖木' },
+    { id: 'palace-dark',     label: '朱砂暗金',   desc: '暖黑檀底 + 琥珀金边 + 朱砂强调' },
+    { id: 'cyber-office',    label: '深空暖木',   desc: '夜幕深蓝底 + 暖琥珀灯 + 冰蓝强调' },
+    { id: 'parchment-light', label: '宣纸手札',   desc: '暖宣纸浅底 + 黛墨字色 + 朱印红强调' },
+    { id: 'host',            label: '随宿主默认', desc: '保持 DSH 原生对话框外观' },
+  ];
 
-    let stageState = 'working';
-    if (t.status === 'error' || t.status === 'interrupted' || (run && ['error', 'interrupted'].includes(run.status))) {
-      stageState = 'error';
-    } else if (t.status === 'waiting_decision') {
-      stageState = 'waiting_decision';
-    } else if (t.status === 'review' || t.status === 'candidate_acceptance') {
-      stageState = 'review';
+  NeigeClient.DEFAULT_PIXEL_PREFS = {
+    dock: 'side',        // 默认右浮书案：对话区全高可长期输入，像素世界铺满左侧整块主区
+    theme: 'auto',
+    timeOfDay: 0,        // 0 深夜暖灯 | 1 晚霞朝晖 | 2 晴朗白昼
+    frame: 'modern',     // 'modern' | 'pixel'
+    secretarySkin: 'default', // 'default' | 'ol-heisi' | 'whale'
+    customBg: '',
+    customAccent: '',
+  };
+
+  /**
+   * 从 localStorage 读取像素殿偏好设置并做合法性兜底。
+   * @returns {object} 规范化的像素殿偏好对象。
+   */
+  NeigeClient.loadPixelPrefs = function loadPixelPrefs() {
+    const def = NeigeClient.DEFAULT_PIXEL_PREFS;
+    try {
+      if (typeof localStorage === 'undefined') return { ...def };
+      const raw = localStorage.getItem('neige:pixelPrefs:v5');
+      if (!raw) return { ...def };
+      const p = JSON.parse(raw);
+      return {
+        dock: p.dock === 'bottom' ? 'bottom' : 'side',
+        theme: NeigeClient.PIXEL_THEME_PRESETS.some((x) => x.id === p.theme) ? p.theme : def.theme,
+        timeOfDay: [0, 1, 2].includes(Number(p.timeOfDay)) ? Number(p.timeOfDay) : 0,
+        frame: p.frame === 'pixel' ? 'pixel' : 'modern',
+        secretarySkin: NeigeClient.SECRETARY_SKINS.some((x) => x.id === p.secretarySkin) ? p.secretarySkin : def.secretarySkin,
+        customBg: /^#[0-9a-fA-F]{6}$/.test(String(p.customBg || '')) ? String(p.customBg) : '',
+        customAccent: /^#[0-9a-fA-F]{6}$/.test(String(p.customAccent || '')) ? String(p.customAccent) : '',
+      };
+    } catch {
+      return { ...def };
+    }
+  };
+
+  /**
+   * 持久化保存像素殿偏好设置。
+   * @param {object} prefs 像素殿偏好对象。
+   * @returns {void}
+   */
+  NeigeClient.savePixelPrefs = function savePixelPrefs(prefs) {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('neige:pixelPrefs:v5', JSON.stringify(prefs));
+    } catch { /* 忽略无痕模式或存储上限异常 */ }
+  };
+
+  /**
+   * 按当前人格与用户偏好解析浮窗对话皮肤及自定义颜色变量。
+   * @param {object} prefs 像素殿偏好。
+   * @param {string} persona 当前人格（emperor | chairman）。
+   * @returns {{themeId:string,customVars:object}} 主题 ID 与 CSS 变量表。
+   */
+  NeigeClient.resolvePixelChatTheme = function resolvePixelChatTheme(prefs, persona) {
+    const raw = prefs?.theme || 'auto';
+    const themeId = raw === 'auto' ? (persona === 'emperor' ? 'palace-dark' : 'cyber-office') : raw;
+    const customVars = {};
+    if (prefs?.customBg) {
+      customVars['--dsw-alias-bg-base'] = prefs.customBg;
+      customVars['--dsw-alias-bg-layer-1'] = `color-mix(in srgb, ${prefs.customBg} 86%, #ffffff 14%)`;
+      customVars['--dsw-alias-bg-layer-2'] = `color-mix(in srgb, ${prefs.customBg} 78%, #ffffff 22%)`;
+      customVars['--dsw-specific-input-major'] = `color-mix(in srgb, ${prefs.customBg} 82%, #ffffff 18%)`;
+    }
+    if (prefs?.customAccent) {
+      customVars['--dsw-alias-brand-primary'] = prefs.customAccent;
+      customVars['--dsw-alias-state-business-primary'] = prefs.customAccent;
+      customVars['--ng-accent'] = prefs.customAccent;
+    }
+    return { themeId, customVars };
+  };
+
+  /**
+   * 按任务标签、标题、描述及规则名识别 Worker 的像素岗位形象。
+   * @param {object} task 任务实体。
+   * @param {object|null} run 最新执行记录。
+   * @returns {object} WORKER_ROLES 中对应的岗位对象。
+   */
+  NeigeClient.detectWorkerRole = function detectWorkerRole(task, run) {
+    const hay = [
+      run?.requestedModel?.ruleName || '',
+      Array.isArray(task?.tags) ? task.tags.join(' ') : '',
+      task?.title || '',
+      task?.desc || '',
+    ].join(' ').toLowerCase();
+    for (const r of NeigeClient.WORKER_ROLES) {
+      if (r.kw.some((k) => hay.includes(k))) return r;
+    }
+    if (!task?.workspaceId && !task?.cwd && !run?.cwd) return NeigeClient.WORKER_ROLES[5];
+    return NeigeClient.WORKER_ROLES[6];
+  };
+
+  /**
+   * 推导当前大平层所有活跃会话演员（支持高达 24 并发会话 + 每个会话附带真实子代理列表）。
+   * @param {object|null} snapshot 最新账本快照。
+   * @returns {{actors:Array<object>,laterCount:number,externalCount:number,maxConcurrent:number}} 演员与容量信息。
+   */
+  NeigeClient.derivePixelActors = function derivePixelActors(snapshot) {
+    // 1. 空快照直接返回空集。
+    if (!snapshot) return { actors: [], laterCount: 0, externalCount: 0, maxConcurrent: 4 };
+    const tasks = snapshot.tasks || [];
+    const runs = snapshot.runs || [];
+    const latestRunByTask = new Map();
+    for (const r of runs) {
+      if (r.archived) continue;
+      const prev = latestRunByTask.get(r.taskId);
+      if (!prev || (r.attempt || 1) > (prev.attempt || 1)) latestRunByTask.set(r.taskId, r);
     }
 
-    const role = NeigeClient.detectWorkerRole(t, run);
-    const proj = (snapshot.projects || []).find((p) => p.id === t.projectId);
-    const shortTitle = proj ? `${proj.short || proj.name}·${t.title}` : t.title;
-    const modelLabel = run?.observed || run?.bound || run?.requested || '';
-    const bubble = stageState === 'error'
-      ? (run?.errorDetail ? run.errorDetail.slice(0, 18) : '执行异常！')
-      : stageState === 'waiting_decision'
-        ? '请拍板定夺！'
-        : stageState === 'review'
-          ? (t.status === 'candidate_acceptance' ? '待补证据' : '完工待验收')
-          : (run?.stepNote ? String(run.stepNote).replace(/^调用工具：/, '🔧 ').slice(0, 18) : '执行中…');
+    // 2. 筛选当前在岗工作或需御前奏报的任务，并按任务级 ID 固定演员身份。
+    const stackTaskIds = new Set((snapshot.stackOrder || []).filter((ref) => ref.kind === 'task').map((ref) => ref.id));
+    const actors = [];
+    for (const t of tasks) {
+      if (t.archived || ['done', 'cancelled', 'promoted'].includes(t.status)) continue;
+      const run = latestRunByTask.get(t.id) || null;
+      const isWorking = t.status === 'running' || (run && ['running', 'paused'].includes(run.status) && !['waiting_decision', 'error', 'interrupted', 'review', 'candidate_acceptance'].includes(t.status));
+      const isReporting = ['error', 'interrupted', 'waiting_decision', 'review', 'candidate_acceptance'].includes(t.status)
+        || (run && ['error', 'interrupted'].includes(run.status))
+        || stackTaskIds.has(t.id);
+      if (!isWorking && !isReporting) continue;
 
-    actors.push({
-      key: run?.id || `task:${t.id}`,
-      runId: run?.id || null,
-      taskId: t.id,
-      sessionId: run?.sessionId || null,
-      simulated: Boolean(run?.simulated),
-      role,
-      title: t.title,
-      shortTitle,
-      stageState,
-      modelLabel: typeof modelLabel === 'string' ? modelLabel : '',
-      stepNote: bubble,
-      steps: Number(run?.steps) || 0,
-      ctxPct: Number(run?.contextPct) || 0,
-      subCount: Array.isArray(run?.subagents) ? run.subagents.length : 0,
-      fallbackChain: Array.isArray(run?.fallbackChain) ? run.fallbackChain : [],
-      triedRoutes: Array.isArray(run?._autoFallbackTried) ? run._autoFallbackTried : [],
-      task: t,
-      run,
+      let stageState = 'working';
+      if (t.status === 'error' || t.status === 'interrupted' || (run && ['error', 'interrupted'].includes(run.status))) {
+        stageState = 'error';
+      } else if (t.status === 'waiting_decision') {
+        stageState = 'waiting_decision';
+      } else if (t.status === 'review' || t.status === 'candidate_acceptance') {
+        stageState = 'review';
+      }
+
+      const role = NeigeClient.detectWorkerRole(t, run);
+      const sprite = NeigeClient.pickWorkerSprite(role, t.id);
+      const proj = (snapshot.projects || []).find((p) => p.id === t.projectId);
+      const projShort = proj ? (proj.short || proj.name || '') : '';
+      const shortTitle = projShort ? `${projShort}·${t.title}` : t.title;
+      const modelLabel = run?.observed || run?.bound || run?.requested || '';
+      const isEmpPersona = snapshot?.settings?.persona === 'emperor';
+      const bubble = stageState === 'error'
+        ? (run?.errorDetail ? run.errorDetail.slice(0, 18) : '执行异常！')
+        : stageState === 'waiting_decision'
+          ? (isEmpPersona ? '启禀请定夺！' : '请老板定夺！')
+          : stageState === 'review'
+            ? (t.status === 'candidate_acceptance' ? '待补证据' : (isEmpPersona ? '完工请御览' : '完工待验收'))
+            : (run?.stepNote ? String(run.stepNote).replace(/^调用工具：/, '🔧 ').slice(0, 18) : '专注推进中…');
+
+      const rawSubs = Array.isArray(run?.subagents) ? run.subagents : [];
+      const allSubs = rawSubs.map((s, idx) => {
+        const rawName = [s.name, s.code, s.id]
+          .map((v) => (typeof v === 'string' ? v.trim() : ''))
+          .find((v) => v && !/^sub-?\d*$/i.test(v) && !/^s\d+_\d+$/.test(v));
+        const subLabel = typeof s.label === 'string' ? s.label.trim() : '';
+        const subPrompt = typeof s.prompt === 'string' ? s.prompt.trim() : '';
+        const taskText = (subLabel || subPrompt).replace(/\s+/g, ' ').trim();
+        const subMode = ['continuable', 'one-shot', 'unknown', 'external'].includes(s.mode) ? s.mode : 'continuable';
+        return {
+          id: s.id || `${t.id}-sub-${idx}`,
+          code: typeof s.code === 'string' ? s.code : '',
+          color: typeof s.color === 'string' ? s.color : '',
+          name: rawName || `下属${idx + 1}`,
+          label: subLabel,
+          prompt: subPrompt,
+          taskText,
+          reply: typeof s.reply === 'string' ? s.reply : '',
+          model: typeof s.model === 'string' ? s.model : '',
+          status: s.status || 'running',
+          sessionId: s.sessionId || null,
+          parentSessionId: s.parentId || run?.sessionId || null,
+          mode: subMode,
+          steps: Number(s.steps) || 0,
+          tokens: s.tokens ?? null,
+          spriteIdx: ((role.spriteIdx + idx) % 6) + 1,
+        };
+      });
+      const subs = allSubs.slice(0, 4);
+
+      actors.push({
+        key: `task:${t.id}`,
+        runId: run?.id || null,
+        taskId: t.id,
+        sessionId: run?.sessionId || null,
+        simulated: Boolean(run?.simulated),
+        role,
+        spriteSheet: sprite.sheet,
+        spriteRow: sprite.row,
+        fallbackBaseRow: sprite.fallbackBaseRow,
+        projShort,
+        title: t.title,
+        shortTitle,
+        stageState,
+        modelLabel: typeof modelLabel === 'string' ? modelLabel : '',
+        stepNote: bubble,
+        steps: Number(run?.steps) || 0,
+        ctxPct: Number(run?.contextPct) || 0,
+        subs,
+        allSubs,
+        subCount: rawSubs.length,
+        fallbackChain: Array.isArray(run?.fallbackChain) ? run.fallbackChain : [],
+        task: t,
+        run,
+      });
+    }
+
+    // 3. 演员顺序严格按 taskId 固定，避免随步数/状态抖动改变领位顺序。
+    actors.sort((a, b) => String(a.taskId).localeCompare(String(b.taskId)));
+
+    return {
+      actors: actors.slice(0, 24),
+      laterCount: (snapshot.laterOrder || []).length,
+      externalCount: tasks.filter((t) => !t.archived && t.status === 'waiting_external').length,
+      maxConcurrent: snapshot?.settings?.workerPolicy?.maxConcurrent ?? 4,
+    };
+  };
+
+  /**
+   * 计算当前在岗演员至少需要的工位总数（纯函数）：
+   * 1. 仍在岗（含去红毯奏报）且已拥有固定工位号的任务，保留其原有工位号，防止因去奏报缩表导致高号位员工被迫叠桌；
+   * 2. 尚未领过工位的在岗工作任务，按最小空位依次模拟分配；
+   * 3. 没人干活且无保留工位时返回 0（空殿不摆空桌）。
+   *
+   * @param {Array<object>} actors 当前在岗演员列表（需含 taskId 与 stageState）。
+   * @param {Map<string,number>|null|undefined} prevHomePod 上一轮的固定工位表。
+   * @returns {number} 本轮布局至少需要生成的工位总数（0..24）。
+   */
+  NeigeClient.computeRequiredPods = function computeRequiredPods(actors, prevHomePod) {
+    // 1. 统计当前仍在岗任务已保留的固定工位号，已离场任务的旧工位自动释放。
+    const list = Array.isArray(actors) ? actors : [];
+    const live = new Set(list.map((a) => a.taskId));
+    const taken = new Set();
+    let maxSlot = -1;
+    if (prevHomePod && typeof prevHomePod.entries === 'function') {
+      for (const [tid, slot] of prevHomePod.entries()) {
+        if (live.has(tid) && Number.isInteger(slot) && slot >= 0 && slot < 24) {
+          taken.add(slot);
+          if (slot > maxSlot) maxSlot = slot;
+        }
+      }
+    }
+    // 2. 为尚未分配过固定工位的新工作任务预占最小空位，确保总工位数严格大于最大工位号。
+    for (const a of list) {
+      if (a.stageState !== 'working') continue;
+      if (prevHomePod?.has(a.taskId) && taken.has(prevHomePod.get(a.taskId))) continue;
+      let s = 0;
+      while (taken.has(s) && s < 24) s += 1;
+      if (s < 24) {
+        taken.add(s);
+        if (s > maxSlot) maxSlot = s;
+      }
+    }
+    return Math.max(0, Math.min(24, maxSlot + 1));
+  };
+
+  /**
+   * 稳定席位分配器（纯函数，跨快照调用）：给每个在岗任务算出「当前该坐哪一区的哪一号位」。
+   *
+   * 设计要点：
+   * 1. homePod 记 taskId → 固定工位号，一旦分配终身不变：任务去红毯奏报再回来，一定坐回原桌；
+   * 2. seatMap 记 taskId → 当前所在区（pod 工位 / report 奏报位）与站位，跨快照、跨 run 重建都不丢；
+   * 3. 已离场任务从两张表清掉，席位释放给新任务；
+   * 4. 去奏报的任务仍保留自己的工位号，且搭配 computeRequiredPods 不再因缩表把高号位挤去叠桌；
+   * 5. 同一区内绝不两人同桌（即便极端情况下外部传入较小 podCount，也会优先避开当前在座员工）。
+   *
+   * @param {Array<object>} actors 当前在岗演员列表（需含 taskId 与 stageState）。
+   * @param {number} podCount 当前布局的工位总数。
+   * @param {number} reportCount 当前布局的奏报站位总数。
+   * @param {Map<string,{kind:string,slot:number}>} prevSeatMap 上一轮的席位表。
+   * @param {Map<string,number>} prevHomePod 上一轮的固定工位表。
+   * @returns {{assignments:Array<{index:number,taskId:string,kind:'pod'|'report',slot:number}>,seatMap:Map,homePod:Map}}
+   */
+  NeigeClient.allocateSeats = function allocateSeats(actors, podCount, reportCount, prevSeatMap, prevHomePod) {
+    // 1. 拷贝席位表并清理已离场任务。
+    const seatMap = new Map(prevSeatMap || []);
+    const homePod = new Map(prevHomePod || []);
+    const live = new Set(actors.map((a) => a.taskId));
+    for (const tid of [...seatMap.keys()]) { if (!live.has(tid)) seatMap.delete(tid); }
+    for (const tid of [...homePod.keys()]) { if (!live.has(tid)) homePod.delete(tid); }
+
+    const takenPods = new Set();
+    const activeOccupiedPods = new Set();
+    const takenReport = new Set();
+
+    // 2. 第 1 遍：已有归属的任务先锁住自己的固定工位号与奏报位，防止被新任务抢占。
+    actors.forEach((a) => {
+      const wantKind = a.stageState === 'working' ? 'pod' : 'report';
+      const rec = seatMap.get(a.taskId);
+      if (rec && rec.kind === wantKind) {
+        if (wantKind === 'pod' && rec.slot < podCount) {
+          takenPods.add(rec.slot);
+          activeOccupiedPods.add(rec.slot);
+        } else if (wantKind === 'report' && rec.slot < reportCount) {
+          takenReport.add(rec.slot);
+        }
+      }
+      const home = homePod.get(a.taskId);
+      if (home !== undefined && home < podCount) {
+        takenPods.add(home);
+        if (wantKind === 'pod') activeOccupiedPods.add(home);
+      }
     });
+
+    const claimFree = (taken, total, fallbackAvoid = null) => {
+      for (let i = 0; i < total; i++) { if (!taken.has(i)) return i; }
+      // 极端保护：若所有位都被保留占用但存在「暂去奏报的空桌」，优先避开当前有人在座的桌子，绝不叠罗汉。
+      if (fallbackAvoid) {
+        for (let i = 0; i < total; i++) { if (!fallbackAvoid.has(i)) return i; }
+      }
+      return Math.max(0, total - 1);
+    };
+
+    // 3. 第 2 遍：逐个输出最终席位指派并写回两张表。
+    const assignments = [];
+    actors.forEach((a, index) => {
+      const wantKind = a.stageState === 'working' ? 'pod' : 'report';
+      let slot;
+      if (wantKind === 'pod') {
+        let home = homePod.get(a.taskId);
+        if (home === undefined || home >= podCount) {
+          home = claimFree(takenPods, podCount, activeOccupiedPods);
+          homePod.set(a.taskId, home);
+        }
+        slot = home;
+        takenPods.add(slot);
+        activeOccupiedPods.add(slot);
+      } else {
+        const rec = seatMap.get(a.taskId);
+        slot = (rec && rec.kind === 'report' && rec.slot < reportCount)
+          ? rec.slot
+          : claimFree(takenReport, reportCount);
+        takenReport.add(slot);
+      }
+      seatMap.set(a.taskId, { kind: wantKind, slot });
+      assignments.push({ index, taskId: a.taskId, kind: wantKind, slot });
+    });
+
+    return { assignments, seatMap, homePod };
+  };
+
+  /**
+   * 构建「用户坐镇南侧、工位向北（向上）动态扩张」的御览大平层布局：
+   * 1. 南侧底沿固定 SOUTH_Y = 2000，你的龙案/大班桌、首辅/秘书、御猫、汇报红毯永不下移；
+   * 2. 工位阵列严格自下而上（向北）扩张，且根据自由区宽度自适应列数（窄屏 3 列、宽屏 4 列），
+   *    避免 1366 窄屏硬塞 4 列导致缩成 50% 小蚂蚁与上半屏大块空地板；
+   * 3. 加大红毯与御案间距，确保奏报员铭牌稳稳落在红毯内、绝不压住老板桌与台灯。
+   *
+   * @param {number} requiredPods 本轮需要摆放的工位总数（由 computeRequiredPods 算出）。
+   * @param {number} maxConcurrent 并发工位上限配置（仅作容量参考）。
+   * @param {number} freeW 画布未被对话浮窗遮挡的可用宽度（CSS 像素）。
+   * @param {number} freeH 画布未被对话浮窗遮挡的可用高度（CSS 像素）。
+   * @returns {object} 大平层坐标、家具、工位 Pod、御前汇报位与大门坐标。
+   */
+  NeigeClient.buildAudienceFloorplan = function buildAudienceFloorplan(requiredPods, maxConcurrent, freeW, freeH) {
+    const SOUTH_Y = 2000;
+    const podW = 244;
+    const podH = 228;         // 每排预留「头顶气泡通道 + 左右卫星子工位空间」
+    const wallH = 196;        // 上沿留出 36px 梁枋供顶部胶囊条浮放，下方 150px 放全景窗与功能家具
+    const workTopPad = 112;   // 最北一排头顶气泡不得压住北墙家具（大门/书架/茶案）
+    const laneH = 64;         // 工位区与御前红毯之间的巡游走廊（给第 1 排铭牌与奏报气泡留足垂直间距）
+    const rugH = 112;
+
+    // 1. 按自由区宽度自适应基础列数：窄屏（<760px）切 3 列提大人物缩放，标准/2K 屏保持 4 列；超员时再扩列。
+    const availW = Math.max(360, Number(freeW) || 960);
+    const availH = Math.max(240, Number(freeH) || 820);
+    const desks = Math.max(0, Math.min(24, Number(requiredPods) || 0));
+    const isNarrow = availW < 760;
+    let colsPerRow = isNarrow ? 3 : 4;
+    if (desks > 20) colsPerRow = 6;
+    else if (desks > 16) colsPerRow = 5;
+    else if (isNarrow && desks > 12) colsPerRow = 4;
+
+    const marginX = isNarrow && colsPerRow === 3 ? 44 : 76;
+    const minWorldW = isNarrow && colsPerRow === 3 ? 820 : 1080;
+    const worldW = Math.max(minWorldW, marginX * 2 + colsPerRow * podW);
+    const podRows = desks > 0 ? Math.ceil(desks / colsPerRow) : 0;
+    const centerX = worldW / 2;
+
+    // 2. 南侧前景（固定锚点）：红毯与龙案之间留足 112px 间距，彻底杜绝奏报员铭牌压住老板桌。
+    const audienceDeskY = SOUTH_Y - 40;
+    const rugY = audienceDeskY - 112 - rugH;
+    const rugW = Math.min(700, worldW - 120);
+    const rugRect = { x: centerX - rugW / 2, y: rugY, w: rugW, h: rugH };
+    const laneY = rugY - 22;
+    const workSouthY = rugY - laneH - 12;
+
+    // 3. 计算最小大殿北界，再按自由区纵横比平滑抬升北墙，保证顶贴北墙、底贴御案、零死黑天花板。
+    const workSpanH = podRows > 0 ? podRows * podH : 116;
+    const workNorthY = workSouthY - workSpanH;
+    const minWallBottomY = workNorthY - workTopPad;
+    const minWallTopY = minWallBottomY - wallH;
+    const minHallH = SOUTH_Y - minWallTopY;
+
+    const fitZ = Math.max(0.38, Math.min(1.65, Math.min(availW / worldW, availH / minHallH)));
+    const visWorldH = availH / fitZ;
+    // 默认态下让北墙完整吸收剩余纵高，始终「顶贴北墙、底贴御案、铺满全窗口」。
+    const extraCourtyard = Math.max(0, visWorldH - minHallH);
+
+    const wallTopY = minWallTopY - extraCourtyard;
+    const wallBottomY = wallTopY + wallH;
+    const worldH = SOUTH_Y - wallTopY;
+
+    // 4. 北墙远景家具：随窄屏/宽屏宽度自适应水平间距，确保 820px 窄殿也不互相挤压。
+    const compactWall = worldW < 980;
+    const doorX = compactWall ? 74 : 96;
+    const archiveX = compactWall ? 176 : 214;
+    const coffeeX = compactWall ? 278 : 332;
+    const relayX = worldW - (compactWall ? 132 : 150);
+    const plantRX = worldW - (compactWall ? 44 : 52);
+    const props = [
+      { id: 'door', spriteIdx: 7, x: doorX, y: wallBottomY + 14, wallOffsetY: 14, onNorthWall: true, size: compactWall ? 114 : 124, modTip: '办公室大门 · 派新活入场 / 结案告退', empTip: '御书房宫门 · 领旨入殿 / 复命告退' },
+      { id: 'archive', spriteIdx: 4, x: archiveX, y: wallBottomY + 30, wallOffsetY: 30, onNorthWall: true, size: compactWall ? 130 : 142, modTip: '实木书架档案库 · 点击清案归档', empTip: '御书房卷轴架 · 点击清案归档' },
+      { id: 'coffee', spriteIdx: 5, x: coffeeX, y: wallBottomY + 34, wallOffsetY: 34, onNorthWall: true, size: compactWall ? 116 : 126, modTip: '意式咖啡吧 · 点击给全员续杯提神', empTip: '御前煮茶案 · 点击赐茶提神' },
+      { id: 'relay', spriteIdx: 3, x: relayX, y: wallBottomY + 30, wallOffsetY: 30, onNorthWall: true, size: compactWall ? 130 : 142, modTip: '模型中转机柜 · 点击管理多中转顺位', empTip: '八百里驿站牌架 · 点击管理顺位' },
+      { id: 'plantR', spriteIdx: 6, x: plantRX, y: wallBottomY + 34, wallOffsetY: 34, onNorthWall: true, size: compactWall ? 92 : 100, modTip: '龟背竹盆栽', empTip: '青花松树盆景' },
+    ];
+    const winLeft = coffeeX + (compactWall ? 66 : 80);
+    const winRight = relayX - (compactWall ? 74 : 90);
+    const winW = Math.max(160, Math.min(440, winRight - winLeft));
+    const winX = (winLeft + winRight) / 2 - winW / 2;
+
+    // 5. 工位阵列严格自南向北（由下往上）动态扩张：r = 0 紧贴红毯上方，r = 1/2 向上扩建。
+    const pods = [];
+    const rowBands = [];
+    for (let r = 0; r < podRows; r++) {
+      const inRow = r === podRows - 1 ? Math.min(colsPerRow, desks - r * colsPerRow) : colsPerRow;
+      if (inRow <= 0) break;
+      const rowW = inRow * podW;
+      const rowStartX = (worldW - rowW) / 2 + podW / 2;
+      const baseY = workSouthY - (r + 1) * podH + 74;
+      rowBands.push({
+        x: (worldW - rowW) / 2 + 12,
+        y: baseY - 30,
+        w: rowW - 24,
+        h: 152,
+      });
+      for (let cIdx = 0; cIdx < inRow; cIdx++) {
+        const idx = r * colsPerRow + cIdx;
+        const px = rowStartX + cIdx * podW;
+        const deskY = baseY + 66;
+        props.push({ id: `chair-${idx}`, spriteIdx: 2, x: px, y: deskY - 50, size: 76, podIdx: idx });
+        props.push({ id: `desk-${idx}`, spriteIdx: 1, x: px, y: deskY + 14, size: 132, podIdx: idx });
+        pods.push({
+          idx,
+          x: px,
+          seatY: deskY - 34,
+          deskY,
+          aisleY: deskY + 46,
+          subSpots: [
+            { x: px - 84, y: deskY - 18, deskY: deskY + 2, faceLeft: false },
+            { x: px + 84, y: deskY - 18, deskY: deskY + 2, faceLeft: true },
+            { x: px - 84, y: deskY - 68, deskY: deskY - 48, faceLeft: false },
+            { x: px + 84, y: deskY - 68, deskY: deskY - 48, faceLeft: true },
+          ],
+        });
+      }
+    }
+
+    // 6. 南侧前景家具（固定在 SOUTH_Y 基准上）。
+    const plantSpread = Math.min(330, rugW / 2 + 16);
+    props.push(
+      { id: 'plantBL', spriteIdx: 6, x: centerX - plantSpread, y: audienceDeskY - 22, size: 96, modTip: '龟背竹盆栽', empTip: '青花松树盆景' },
+      { id: 'plantBR', spriteIdx: 6, x: centerX + plantSpread, y: audienceDeskY - 22, size: 96, modTip: '龟背竹盆栽', empTip: '青花松树盆景' },
+      { id: 'bossDesk', spriteIdx: 0, x: centerX, y: audienceDeskY, size: 158, modTip: '你的总控大班桌 · 下方即你的视角', empTip: '陛下御前龙案 · 屏幕外即圣座视角' },
+    );
+
+    // 7. 奏对站位：红毯中偏上对称排开，保证脚下名牌落在红毯下沿内、不压住龙案/大班桌。
+    const reportY = rugY + 50;
+    const half = Math.max(1, Math.floor((rugW - 80) / 112));
+    const reportOffsets = [0];
+    for (let i = 1; i <= half; i++) { reportOffsets.push(-112 * i, 112 * i); }
+    const reportSpots = [];
+    for (let i = 0; i < 16; i++) {
+      const base = reportOffsets[i % reportOffsets.length];
+      const backRow = i >= reportOffsets.length;
+      reportSpots.push({ x: centerX + (backRow ? base * 0.5 : base), y: backRow ? rugY + 14 : reportY });
+    }
+
+    return {
+      worldW,
+      worldH,
+      wallH,
+      wallTopY,
+      wallBottomY,
+      southY: SOUTH_Y,
+      centerX,
+      colsPerRow,
+      podRows,
+      rowBands,
+      props,
+      pods,
+      reportSpots,
+      rugRect,
+      laneY,
+      winX,
+      winW,
+      coffeeX,
+      relayX,
+      secHome: { x: centerX + 152, y: audienceDeskY - 16 },
+      catHome: { x: centerX - 152, y: audienceDeskY - 14 },
+      doorPos: { x: doorX, y: wallBottomY + 46 },
+      audienceDeskY,
+    };
+  };
+
+  /**
+   * 将子代理英文运行态转换为简洁中文展示文案。
+   * @param {string|null|undefined} status 原始子代理状态字符串（如 running/done/completed/inactive/error/paused）。
+   * @returns {string} 面向用户的中文状态文案。
+   */
+  NeigeClient.formatSubagentStatus = function formatSubagentStatus(status) {
+    // 1. 归一化状态字符串并按常见生命周期态映射中文。
+    const s = String(status || '').toLowerCase();
+    if (s === 'running') return '运行中';
+    if (s === 'done' || s === 'completed' || s === 'inactive') return '已完成';
+    if (s === 'error' || s === 'failed') return '异常';
+    if (s === 'paused') return '已暂停';
+    return status ? String(status) : '运行中';
+  };
+
+  /**
+   * 构造 DSH `sessions.retain` / `uiWorkspace.openSession` 可直接消费的子代理会话目标（SubagentAddress）。
+   * @param {object|null|undefined} sub 子代理节点对象（含 sessionId、parentSessionId/parentId、mode）。
+   * @param {object|null|undefined} parentRun 所属父 Worker Run（提供 simulated 标记与兜底 parentSessionId）。
+   * @returns {{parentSessionId:string,childSessionId:string,mode:'one-shot'|'continuable'|'unknown'}|string|null} 可打开的目标对象或会话 ID；模拟/外部/缺失 ID 时返回 null。
+   */
+  NeigeClient.buildSubagentSessionTarget = function buildSubagentSessionTarget(sub, parentRun) {
+    // 1. 拦截模拟任务、外部无本地会话子代理与缺少 sessionId 的条目。
+    if (!sub || !sub.sessionId || sub.simulated || parentRun?.simulated || sub.mode === 'external') return null;
+    // 2. 优先组装完整 SubagentAddress，确保冷子代理与只读 one-shot 子代理均可按父目录路由恢复。
+    const parentSessionId = sub.parentSessionId || sub.parentId || parentRun?.sessionId || null;
+    const mode = (sub.mode === 'one-shot' || sub.mode === 'continuable' || sub.mode === 'unknown')
+      ? sub.mode
+      : 'continuable';
+    if (!parentSessionId) return sub.sessionId;
+    return {
+      parentSessionId,
+      childSessionId: sub.sessionId,
+      mode,
+    };
+  };
+})();
+
+    /* ===== src/client/pixel-renderer.js ===== */
+/**
+ * 像素殿 / 像素厅渲染与物理推进引擎：
+ * - 精灵表/家具图集/材质瓦片异步加载与离屏切块缓存
+ * - 视口裁剪背景与北墙单遍绘制（消灭 2400px 视口外重复平铺与重画浪费）
+ * - Y-Sort 深度排序 + 三段式工位建造动画 + 左右翼卫星子工位扩展动画
+ * - DOM HUD 读写分离同步（消除强制回流抖动）+ 离场子代理节点彻底回收（消灭僵尸 DOM 泄露）
+ */
+(() => {
+  // ======================== 精灵图集加载器 ========================
+  NeigeClient.spriteSheetLoader = (() => {
+    const cache = new Map();
+    return {
+      get(url) {
+        if (cache.has(url)) return cache.get(url);
+        const entry = { ready: false, error: false, img: null, retries: 0, tileSet: null };
+        cache.set(url, entry);
+        if (typeof Image !== 'undefined') {
+          const load = (u) => {
+            const img = new Image();
+            img.decoding = 'async';
+            img.onload = () => {
+              if (img.naturalWidth > 0) {
+                entry.img = img;
+                entry.ready = true;
+                entry.error = false;
+              }
+            };
+            img.onerror = () => {
+              if (entry.retries < 2) {
+                entry.retries += 1;
+                const sep = url.includes('?') ? '&' : '?';
+                setTimeout(() => load(`${url}${sep}r=${entry.retries}`), 600 * entry.retries);
+              } else {
+                entry.error = true;
+              }
+            };
+            img.src = u;
+          };
+          load(url);
+        }
+        return entry;
+      },
+    };
+  })();
+
+  /**
+   * 将 3×2 材质瓦片表（768×512）切出 6 块离屏画布与重复平铺 Pattern。
+   * @param {CanvasRenderingContext2D} ctx 目标上下文。
+   * @param {object} entry 缓存项。
+   * @param {boolean} isEmp 是否为朝堂风。
+   * @returns {object|null} 瓦片与 Pattern 集。
+   */
+  function ensureTileSet(ctx, entry, isEmp) {
+    if (!entry?.ready || !entry.img) return null;
+    if (entry.tileSet) return entry.tileSet;
+    if (typeof document === 'undefined') return null;
+
+    const img = entry.img;
+    const cw = img.naturalWidth / 3;
+    const ch = img.naturalHeight / 2;
+
+    const cutCanvas = (col, row, outW, outH, crop = { x: 0, y: 0, w: 1, h: 1 }) => {
+      const oc = document.createElement('canvas');
+      oc.width = outW;
+      oc.height = outH;
+      const ox = oc.getContext('2d');
+      ox.imageSmoothingEnabled = true;
+      ox.drawImage(
+        img,
+        col * cw + crop.x * cw,
+        row * ch + crop.y * ch,
+        crop.w * cw,
+        crop.h * ch,
+        0, 0, outW, outH,
+      );
+      return oc;
+    };
+
+    const floorTile = cutCanvas(0, 0, 128, 128);
+    const rugTile = isEmp
+      ? cutCanvas(1, 0, 140, 140, { x: 0.08, y: 0.02, w: 0.84, h: 0.96 })
+      : cutCanvas(1, 0, 120, 120);
+    const wallTile = isEmp
+      ? cutCanvas(2, 0, 224, 192, { x: 0, y: 0, w: 1, h: 0.83 })
+      : cutCanvas(2, 0, 224, 192, { x: 0, y: 0, w: 1, h: 0.98 });
+    const winNight = isEmp
+      ? cutCanvas(0, 1, 256, 224, { x: 0.01, y: 0.01, w: 0.98, h: 0.86 })
+      : cutCanvas(0, 1, 256, 220, { x: 0.01, y: 0.01, w: 0.98, h: 0.86 });
+    const winDay = isEmp
+      ? cutCanvas(1, 1, 256, 224, { x: 0.01, y: 0.01, w: 0.98, h: 0.86 })
+      : cutCanvas(1, 1, 256, 220, { x: 0.01, y: 0.01, w: 0.98, h: 0.86 });
+    const podTile = cutCanvas(2, 1, 128, 128);
+
+    const probe = document.createElement('canvas');
+    probe.width = 1;
+    probe.height = 1;
+    const pctx = probe.getContext('2d');
+    pctx.drawImage(wallTile, 0, 0, wallTile.width, 6, 0, 0, 1, 1);
+    const d = pctx.getImageData(0, 0, 1, 1).data;
+    const wallTopColor = `rgb(${Math.round(d[0] * 0.32)}, ${Math.round(d[1] * 0.32)}, ${Math.round(d[2] * 0.32)})`;
+
+    entry.tileSet = {
+      floorPat: ctx.createPattern(floorTile, 'repeat'),
+      rugPat: ctx.createPattern(rugTile, 'repeat'),
+      podPat: ctx.createPattern(podTile, 'repeat'),
+      wallTile,
+      wallTopColor,
+      winNight,
+      winDay,
+    };
+    return entry.tileSet;
   }
 
-  // 汇报区按关注优先级排序：异常 > 待拍板 > 待验收；工位区按步数活跃度排布，最多展示 9 人保持画布清爽。
-  const reportW = (s) => (s === 'error' ? 0 : s === 'waiting_decision' ? 1 : 2);
-  actors.sort((a, b) => {
-    const aRep = a.stageState !== 'working';
-    const bRep = b.stageState !== 'working';
-    if (aRep !== bRep) return aRep ? -1 : 1;
-    if (aRep) return reportW(a.stageState) - reportW(b.stageState);
-    return (b.steps || 0) - (a.steps || 0);
-  });
+  /** 绘制 4×2 家具图集的一格，支持建造/弹出动画缩放、位移与透明度。 */
+  function drawPropCell(c, sheet, idx, cx, footY, size, opts = null) {
+    if (!sheet?.ready || !sheet.img) return false;
+    const col = idx % 4;
+    const row = Math.floor(idx / 4);
+    const cw = sheet.img.naturalWidth / 4;
+    const ch = sheet.img.naturalHeight / 2;
+    if (!opts) {
+      c.drawImage(sheet.img, col * cw, row * ch, cw, ch, cx - size / 2, footY - size, size, size);
+      return true;
+    }
+    const scaleX = opts.sx ?? 1;
+    const scaleY = opts.sy ?? 1;
+    const dy = opts.dy ?? 0;
+    c.save();
+    if (opts.alpha !== undefined && opts.alpha < 1) c.globalAlpha *= Math.max(0, opts.alpha);
+    c.translate(cx, footY + dy);
+    c.scale(scaleX, scaleY);
+    c.drawImage(sheet.img, col * cw, row * ch, cw, ch, -size / 2, -size, size, size);
+    c.restore();
+    return true;
+  }
 
-  const externalCount = tasks.filter((t) => !t.archived && t.status === 'waiting_external').length;
-  const maxConcurrent = snapshot?.settings?.workerPolicy?.maxConcurrent ?? 4;
-  return {
-    actors: actors.slice(0, 9),
-    laterCount: (snapshot.laterOrder || []).length,
-    externalCount,
-    maxConcurrent,
+  function easeOutBack(t) {
+    const x = Math.max(0, Math.min(1, t));
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+  }
+
+  function easeOutCubic(t) {
+    const x = Math.max(0, Math.min(1, t));
+    return 1 - Math.pow(1 - x, 3);
+  }
+
+  /** 计算工位建造三段式动画变换参数。 */
+  function evalPodBuildAnim(p) {
+    const t = Math.max(0, Math.min(1, p));
+    if (t >= 1) return { padScale: 1, dropY: 0, sx: 1, sy: 1, alpha: 1, blueprintAlpha: 0 };
+    const padScale = easeOutCubic(Math.min(1, t / 0.38));
+    const blueprintAlpha = t < 0.72 ? Math.sin(Math.min(1, t / 0.72) * Math.PI) * 0.85 : 0;
+    if (t < 0.18) {
+      return { padScale, dropY: -44, sx: 0.72, sy: 1.18, alpha: 0, blueprintAlpha };
+    }
+    if (t < 0.68) {
+      const u = (t - 0.18) / 0.50;
+      const drop = (1 - easeOutCubic(u)) * -44;
+      return { padScale, dropY: drop, sx: 0.88 + u * 0.12, sy: 1.12 - u * 0.12, alpha: Math.min(1, u * 1.8), blueprintAlpha };
+    }
+    const s = (t - 0.68) / 0.32;
+    const wave = Math.sin(s * Math.PI) * (1 - s * 0.55);
+    return {
+      padScale: 1,
+      dropY: 0,
+      sx: 1 + wave * 0.16,
+      sy: 1 - wave * 0.14,
+      alpha: 1,
+      blueprintAlpha,
+    };
+  }
+
+  function traceRoundedRect(c, x, y, w, h, r) {
+    const rad = Math.min(r, w * 0.5, h * 0.5);
+    c.beginPath();
+    c.moveTo(x + rad, y);
+    c.lineTo(x + w - rad, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + rad);
+    c.lineTo(x + w, y + h - rad);
+    c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    c.lineTo(x + rad, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - rad);
+    c.lineTo(x, y + rad);
+    c.quadraticCurveTo(x, y, x + rad, y);
+    c.closePath();
+  }
+
+  function drawAnimChar(c, sheet, roleRow, frameCol, cx, footY, size, opts = {}) {
+    if (!sheet?.ready || !sheet.img) return false;
+    const rows = opts.rows || 8;
+    const cols = opts.cols || 4;
+    const cw = sheet.img.naturalWidth / cols;
+    const ch = sheet.img.naturalHeight / rows;
+    const sx = ((frameCol % cols) + cols) % cols * cw;
+    const sy = Math.max(0, Math.min(rows - 1, roleRow)) * ch;
+    const scaleX = (opts.flip ? -1 : 1) * (opts.sx || 1);
+    const scaleY = opts.sy || 1;
+    c.save();
+    c.translate(cx, footY);
+    c.scale(scaleX, scaleY);
+    c.drawImage(sheet.img, sx, sy, cw, ch, -size / 2, -size, size, size);
+    c.restore();
+    return true;
+  }
+
+  function stepWaypoints(ent, speed, dt, emitDust) {
+    let budget = speed * dt;
+    let movedDist = 0;
+    while (budget > 0 && ent.waypoints.length > 0) {
+      const [wx, wy] = ent.waypoints[0];
+      const dx = wx - ent.x;
+      const dy = wy - ent.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= 0.5) { ent.waypoints.shift(); continue; }
+      if (Math.abs(dx) > 2) ent.faceLeft = dx < 0;
+      if (d <= budget) {
+        ent.x = wx; ent.y = wy;
+        budget -= d;
+        movedDist += d;
+        ent.waypoints.shift();
+      } else {
+        ent.x += (dx / d) * budget;
+        ent.y += (dy / d) * budget;
+        movedDist += budget;
+        budget = 0;
+      }
+    }
+    if (movedDist > 0) {
+      ent.walkDist = (ent.walkDist || 0) + movedDist;
+      if (emitDust && Math.random() < dt * 7) emitDust(ent.x, ent.y - 2);
+    }
+    return movedDist > 0;
+  }
+
+  /**
+   * 推进一帧像素殿物理、绘制画布并同步 DOM HUD。
+   * @param {object} params 帧上下文：canvas/hud/st/latest/dt/vw/vh/dpr/shakeX/shakeY。
+   * @returns {void}
+   */
+  NeigeClient.renderPixelWorldFrame = function renderPixelWorldFrame({
+    canvas,
+    hud,
+    st,
+    latest,
+    dt,
+    vw,
+    vh,
+    dpr,
+    shakeX,
+    shakeY,
+  }) {
+    const WALK_CYCLE = NeigeClient.WALK_CYCLE;
+    const TIME_PALETTES = NeigeClient.TIME_PALETTES;
+    const {
+      derived: curD,
+      floor: f,
+      persona: curP,
+      selectedKey: curSel,
+      selectedSubKey: curSubKey,
+      prefs: curPrefs,
+      attention: curAttn,
+      secretaryBusy: curSecBusy,
+      charSheet: cSheet,
+      extraCharSheet: exSheet,
+      secFullSheet: secSheet,
+      catFullSheet: catSheet,
+      propSheet: pSheet,
+      tileSheet: tSheet,
+    } = latest;
+    const isEmp = curP === 'emperor';
+    const tm = TIME_PALETTES[curPrefs?.timeOfDay || 0] || TIME_PALETTES[0];
+
+    const worldToScreen = (wx, wy) => ({
+      x: (wx - st.cam.x) * st.cam.zoom + vw * 0.5 + shakeX,
+      y: (wy - st.cam.y) * st.cam.zoom + vh * 0.5 + shakeY,
+    });
+
+    const emitDust = (x, y) => {
+      st.particles.push({
+        kind: 'dust', x: x + (Math.random() - 0.5) * 14, y,
+        vx: (Math.random() - 0.5) * 18, vy: -12 - Math.random() * 14,
+        life: 0.45, maxLife: 0.45, color: 'rgba(255, 240, 210, 0.55)',
+      });
+    };
+
+    const emitIcon = (x, y, text, color) => {
+      st.particles.push({
+        kind: 'text', text,
+        x: x + (Math.random() - 0.5) * 18, y,
+        vx: (Math.random() - 0.5) * 14, vy: -26 - Math.random() * 12,
+        life: 1.1, maxLife: 1.1, color,
+      });
+    };
+
+    // 1. 秘书导演状态机推进（严格四级优先级：P1 召唤提醒 > P2 安排工位/接洽汇报 > P3 思考指令 > P4 空闲巡场/喝茶）。
+    const sec = st.sec;
+    if (sec.hop > 0) {
+      const prevHop = sec.hop;
+      sec.hop = Math.max(0, sec.hop - dt * 2.5);
+      if (prevHop > 0.08 && sec.hop <= 0.08) emitDust(sec.x, sec.y);
+    }
+    if (sec.hopCooldown > 0) sec.hopCooldown = Math.max(0, sec.hopCooldown - dt);
+
+    const isWhaleSkin = curPrefs?.secretarySkin === 'whale';
+    const WORK_MODES = new Set(['escort', 'brief', 'meet_report', 'present']);
+    const thinkingChatter = () => {
+      const dots = '.'.repeat((Math.floor(st.elapsed * 2.2) % 3) + 1);
+      if (isWhaleSkin) return `内心戏推理中${dots}`;
+      return isEmp ? `正在推演圣意${dots}` : `正在思考统筹${dots}`;
+    };
+
+    if (curAttn) {
+      // P1 最高优先级：秘书有反问/要事/原生 ask_user_question → 步出到御案前右侧最显眼位挥手或连跳召唤用户！
+      const callX = f.centerX + 104;
+      const callY = f.audienceDeskY - 24;
+      if (sec.mode !== 'attention') {
+        sec.mode = 'attention';
+        sec.chatter = '';
+      }
+      if (sec.waypoints.length === 0 && Math.hypot(sec.x - callX, sec.y - callY) > 12) {
+        sec.waypoints = [[callX, callY]];
+      }
+      const secMovedNow = stepWaypoints(sec, 235, dt, emitDust);
+      sec._moving = secMovedNow;
+      if (!secMovedNow) {
+        sec.faceLeft = false;
+        const g = curAttn.gesture || 'wave';
+        if ((g === 'jump' || g === 'urgent') && sec.hop <= 0 && sec.hopCooldown <= 0) {
+          sec.hop = 1.0;
+          sec.hopCooldown = g === 'urgent' ? 0.85 : 1.35;
+          emitDust(sec.x, sec.y);
+        }
+      }
+    } else {
+      if (sec.mode === 'attention') {
+        sec.mode = curSecBusy ? 'thinking' : 'idle';
+        sec.chatter = curSecBusy ? thinkingChatter() : '';
+        sec.waypoints = [[f.secHome.x, f.secHome.y]];
+      }
+
+      // P3 打断 P4：收到用户指令思考时，立刻打断正在进行或赴途中的喝咖啡/巡场，迅速回工位进入思考动作；
+      // 绝不打断更高优先级的 P2（escort/brief/meet_report/present 安排工位与接洽汇报）。
+      if (curSecBusy && !WORK_MODES.has(sec.mode) && sec.mode !== 'thinking') {
+        sec.mode = 'thinking';
+        sec.modeTimer = 0;
+        sec.idleTimer = 14 + Math.random() * 8;
+        sec.chatter = thinkingChatter();
+        if (Math.hypot(sec.x - f.secHome.x, sec.y - f.secHome.y) > 10) {
+          sec.waypoints = [[f.secHome.x, f.secHome.y]];
+        } else {
+          sec.waypoints = [];
+        }
+      } else if (!curSecBusy && sec.mode === 'thinking') {
+        sec.mode = 'idle';
+        sec.chatter = '';
+        sec.idleTimer = 14 + Math.random() * 8;
+      }
+
+      const secSpeed = (sec.mode === 'escort' || sec.mode === 'meet_report')
+        ? 220
+        : (sec.mode === 'thinking' ? 210 : 145);
+      const secMovedNow = stepWaypoints(sec, secSpeed, dt, emitDust);
+      sec._moving = secMovedNow;
+
+      if (!secMovedNow) {
+        if (sec.mode === 'escort') {
+          // P2 提前抵达工位前：若 Worker 仍在路上则面朝对方伸手迎候；一旦入座立即切入交代要点（brief）。
+          const targetEnt = sec.targetKey ? st.entities.get(sec.targetKey) : null;
+          sec.modeTimer = (sec.modeTimer ?? 5.0) - dt;
+          if (targetEnt && targetEnt._moving && sec.modeTimer > 0) {
+            sec.faceLeft = targetEnt.x < sec.x;
+            sec.chatter = isEmp ? '工位已备，请大人入座' : '工位备好了，这边请';
+          } else {
+            sec.mode = 'brief';
+            sec.modeTimer = 2.4;
+            if (targetEnt) sec.faceLeft = targetEnt.x < sec.x;
+            sec.chatter = isEmp ? '此案要点已备，有劳大人' : '按约定推进，有事喊我';
+          }
+        } else if (sec.mode === 'brief') {
+          sec.modeTimer -= dt;
+          if (sec.modeTimer <= 0) {
+            sec.mode = curSecBusy ? 'thinking' : 'idle';
+            sec.targetKey = null;
+            sec.chatter = curSecBusy ? thinkingChatter() : '';
+            sec.idleTimer = 14 + Math.random() * 8;
+            sec.waypoints = [[sec.x, f.laneY], [f.secHome.x, f.laneY], [f.secHome.x, f.secHome.y]];
+          }
+        } else if (sec.mode === 'meet_report') {
+          // P2 主动迎到汇报 Worker 身旁沟通完 → 转向南侧御案向用户引荐呈报（present）
+          const targetEnt = sec.targetKey ? st.entities.get(sec.targetKey) : null;
+          if (targetEnt) sec.faceLeft = targetEnt.x < sec.x;
+          if (sec.modeTimer === undefined || sec.modeTimer <= 0) sec.modeTimer = 2.4;
+          sec.modeTimer -= dt;
+          if (sec.modeTimer <= 0) {
+            sec.mode = 'present';
+            sec.modeTimer = 2.0;
+            sec.faceLeft = false;
+            sec.chatter = isEmp ? '已核明详情，呈请圣裁！' : '已聊清进展，请老板过目！';
+            sec.hop = 0.85;
+            sec.waypoints = [[f.secHome.x, f.secHome.y]];
+          }
+        } else if (sec.mode === 'present') {
+          sec.modeTimer -= dt;
+          if (sec.modeTimer <= 0) {
+            sec.mode = curSecBusy ? 'thinking' : 'idle';
+            sec.targetKey = null;
+            sec.chatter = curSecBusy ? thinkingChatter() : '';
+            sec.idleTimer = 14 + Math.random() * 8;
+          }
+        } else if (sec.mode === 'thinking') {
+          // P3 思考指令状态：稳守御案旁专注思考，绝不触发喝咖啡/巡场，并定时飘出思维火花粒子。
+          if (Math.hypot(sec.x - f.secHome.x, sec.y - f.secHome.y) > 10) {
+            sec.waypoints = [[f.secHome.x, f.secHome.y]];
+          } else {
+            sec.faceLeft = false;
+            sec.idleTimer = Math.max(sec.idleTimer || 0, 14);
+            sec.chatter = thinkingChatter();
+            sec.thinkFxTimer = (sec.thinkFxTimer ?? 0.6) - dt;
+            if (sec.thinkFxTimer <= 0) {
+              sec.thinkFxTimer = 1.15 + Math.random() * 0.45;
+              const sym = Math.random() < 0.4 ? '✦' : '·';
+              emitIcon(sec.x + (Math.random() - 0.5) * 26, sec.y - 84, sym, isEmp ? 'rgba(255, 224, 140, 0.9)' : 'rgba(125, 211, 252, 0.92)');
+            }
+          }
+        } else if (sec.mode === 'coffee' || sec.mode === 'patrol') {
+          sec.modeTimer -= dt;
+          if (sec.modeTimer <= 0) {
+            sec.mode = 'idle';
+            sec.chatter = '';
+            sec.waypoints = [[f.secHome.x, f.secHome.y]];
+          }
+        } else {
+          // P4 空闲归位与自然巡场生活循环（仅在完全非思考、非调度时才允许去巡场或喝咖啡）
+          if (Math.hypot(sec.x - f.secHome.x, sec.y - f.secHome.y) > 10) {
+            sec.waypoints = [[f.secHome.x, f.secHome.y]];
+          } else {
+            sec.faceLeft = false;
+            sec.idleTimer = (sec.idleTimer ?? 12) - dt;
+            if (sec.idleTimer <= 0 && !curSecBusy) {
+              sec.idleTimer = 14 + Math.random() * 8;
+              const busyWorkers = [...st.entities.values()].filter((e) => !e.leaving && !e._moving && e.podIdx >= 0);
+              if (busyWorkers.length > 0 && Math.random() < 0.62) {
+                const pick = busyWorkers[Math.floor(Math.random() * busyWorkers.length)];
+                const pod = f.pods[pick.podIdx];
+                if (pod) {
+                  sec.mode = 'patrol';
+                  sec.modeTimer = 2.6;
+                  sec.chatter = isEmp ? '勤勉办差，进度甚佳' : '进度不错，需要支援喊我';
+                  const px = Math.min(f.worldW - 60, pod.x + 68);
+                  sec.waypoints = [[f.secHome.x, f.laneY], [px, f.laneY], [px, pod.aisleY - 6]];
+                }
+              } else {
+                sec.mode = 'coffee';
+                sec.modeTimer = 3.2;
+                sec.chatter = isWhaleSkin ? '炫口白米饭补补 Token~' : (isEmp ? '御前奉茶片刻~' : '续杯咖啡提提神~');
+                const cx = f.coffeeX || 320;
+                const cy = (f.wallBottomY || 140) + 64;
+                sec.waypoints = [[f.secHome.x, f.laneY], [cx, f.laneY], [cx, cy]];
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 1.5 橘猫/御猫丝滑移动与生活状态机（缓启缓停 + 侧面 4 帧小跑 + 洗脸/伸懒腰/摇尾/打呼噜/扑跳）。
+    const cat = st.cat;
+    if (cat.hop > 0) cat.hop = Math.max(0, cat.hop - dt * 2.8);
+    if (!cat.state) { cat.state = 'idle'; cat.stateTimer = 2.5; cat.vx = 0; cat.vy = 0; }
+    const cdx = cat.tx - cat.x;
+    const cdy = cat.ty - cat.y;
+    const cd = Math.hypot(cdx, cdy);
+    let catMoved = false;
+    if (cd > 3) {
+      const targetSpeed = cd < 34 ? Math.max(26, cd * 2.4) : 78;
+      const dvx = (cdx / cd) * targetSpeed;
+      const dvy = (cdy / cd) * targetSpeed;
+      const accel = Math.min(1, dt * 7.5);
+      cat.vx = (cat.vx || 0) + (dvx - (cat.vx || 0)) * accel;
+      cat.vy = (cat.vy || 0) + (dvy - (cat.vy || 0)) * accel;
+      const stepX = cat.vx * dt;
+      const stepY = cat.vy * dt;
+      const stepDist = Math.hypot(stepX, stepY);
+      if (stepDist >= cd) {
+        cat.x = cat.tx;
+        cat.y = cat.ty;
+        cat.vx = 0;
+        cat.vy = 0;
+      } else {
+        cat.x += stepX;
+        cat.y += stepY;
+      }
+      cat.walkDist = (cat.walkDist || 0) + stepDist;
+      if (Math.abs(cat.vx) > 6) cat.faceLeft = cat.vx < 0;
+      catMoved = true;
+      cat.state = 'walk';
+      cat.sleeping = false;
+      if (Math.random() < dt * 3.5) emitDust(cat.x, cat.y - 1);
+    } else {
+      cat.vx = (cat.vx || 0) * Math.max(0, 1 - dt * 10);
+      cat.vy = (cat.vy || 0) * Math.max(0, 1 - dt * 10);
+      if (cat.state === 'walk') {
+        const roll = Math.random();
+        if (roll < 0.22) { cat.state = 'groom'; cat.stateTimer = 2.6 + Math.random() * 1.4; }
+        else if (roll < 0.40) { cat.state = 'stretch'; cat.stateTimer = 2.0 + Math.random() * 0.8; }
+        else if (roll < 0.56) { cat.state = 'wag'; cat.stateTimer = 2.4 + Math.random() * 1.2; }
+        else if (roll < 0.70) { cat.state = 'blink'; cat.stateTimer = 2.2 + Math.random() * 1.0; }
+        else if (roll < 0.84) { cat.state = 'loaf'; cat.stateTimer = 3.2 + Math.random() * 1.8; }
+        else { cat.state = 'sleep'; cat.stateTimer = 4.6 + Math.random() * 2.8; }
+      }
+      cat.stateTimer = (cat.stateTimer ?? 2.5) - dt;
+      cat.sleeping = cat.state === 'sleep' && cat.hop <= 0;
+      if (cat.sleeping) {
+        cat.zzzTimer = (cat.zzzTimer ?? 1.2) - dt;
+        if (cat.zzzTimer <= 0) {
+          cat.zzzTimer = 1.45;
+          emitIcon(cat.x + 12, cat.y - 34, 'z', 'rgba(255, 240, 200, 0.75)');
+        }
+      }
+      if (cat.stateTimer <= 0 && cat.hop <= 0) {
+        const roll = Math.random();
+        if (roll < 0.52) {
+          // 漫步去一个新位置（红毯边、走廊或随机 Worker 脚边）
+          const side = Math.random() < 0.5 ? -1 : 1;
+          const patrol = Math.random() < 0.48;
+          cat.tx = patrol
+            ? f.centerX + (Math.random() - 0.5) * Math.max(160, f.worldW - 400)
+            : f.centerX + (side < 0 ? -(130 + Math.random() * 110) : (200 + Math.random() * 90));
+          cat.ty = patrol
+            ? f.laneY + (Math.random() - 0.5) * 18
+            : f.audienceDeskY - 24 + Math.random() * 18;
+          cat.state = 'walk';
+        } else if (roll < 0.64) {
+          cat.state = 'groom'; cat.stateTimer = 2.5;
+        } else if (roll < 0.76) {
+          cat.state = 'stretch'; cat.stateTimer = 2.1;
+        } else if (roll < 0.88) {
+          cat.state = 'loaf'; cat.stateTimer = 3.0;
+        } else {
+          cat.state = 'wag'; cat.stateTimer = 2.4;
+        }
+      }
+    }
+
+    for (const [k, ent] of st.entities.entries()) {
+      if (ent.glow > 0) ent.glow = Math.max(0, ent.glow - dt);
+      if (ent.spawnFade !== undefined && ent.spawnFade < 1) {
+        ent.spawnFade = Math.min(1, ent.spawnFade + dt * 2.4);
+      }
+      if (ent.waitGate > 0) {
+        ent.waitGate = Math.max(0, ent.waitGate - dt);
+        ent._moving = false;
+      } else {
+        ent._moving = stepWaypoints(ent, ent.leaving ? 195 : 165, dt, emitDust);
+      }
+      // Worker 表情微粒子（灵感/汗滴/完工闪星），增强活人感
+      if (!ent.leaving && !ent._moving) {
+        ent.emoteTimer = (ent.emoteTimer ?? (4 + Math.random() * 8)) - dt;
+        if (ent.emoteTimer <= 0) {
+          ent.emoteTimer = 7 + Math.random() * 7;
+          if (ent.actor.stageState === 'working') {
+            emitIcon(ent.x + 14, ent.y - 78, Math.random() < 0.55 ? '💡' : '♪', isEmp ? '#f3cc73' : '#7dd3fc');
+          } else if (ent.actor.stageState === 'waiting_decision') {
+            emitIcon(ent.x + 16, ent.y - 76, '💦', '#7dd3fc');
+          } else if (ent.actor.stageState === 'review') {
+            emitIcon(ent.x + 14, ent.y - 78, '✦', '#fbbf24');
+          }
+        }
+      }
+      if (ent.leaving && ent.waypoints.length === 0) st.entities.delete(k);
+    }
+
+    // 2. 推进工位建造与隶属子工位扩展动画。
+    for (const [podIdx, anim] of st.podAnims.entries()) {
+      if (anim.p < 1) {
+        const prev = anim.p;
+        anim.p = Math.min(1, anim.p + dt / 0.65);
+        if (!anim.burstDone && prev < 0.68 && anim.p >= 0.68) {
+          anim.burstDone = true;
+          const pod = f.pods[podIdx];
+          if (pod) {
+            st.trauma = Math.min(0.45, st.trauma + 0.16);
+            for (let pi = 0; pi < 10; pi++) {
+              const ang = (Math.PI * 2 * pi) / 10;
+              st.particles.push({
+                kind: 'spark',
+                x: pod.x + Math.cos(ang) * 24,
+                y: pod.deskY + 2,
+                vx: Math.cos(ang) * (58 + Math.random() * 34),
+                vy: Math.sin(ang) * 28 - 46,
+                life: 0.55, maxLife: 0.55,
+                color: isEmp ? '#f2b45a' : '#7dd3fc',
+              });
+            }
+            for (let di = 0; di < 6; di++) {
+              emitDust(pod.x + (Math.random() - 0.5) * 86, pod.deskY + 10);
+            }
+          }
+        }
+      }
+    }
+
+    for (const [sk, anim] of st.subAnims.entries()) {
+      if (anim.p < 1) {
+        const prev = anim.p;
+        anim.p = Math.min(1, anim.p + dt / 0.52);
+        if (!anim.burstDone && prev < 0.55 && anim.p >= 0.55) {
+          anim.burstDone = true;
+          for (const list of st.subRects.values()) {
+            const hit = list.find((s) => `${s.parentKey}:${s.id}` === sk);
+            if (hit) {
+              for (let pi = 0; pi < 6; pi++) {
+                const ang = (Math.PI * 2 * pi) / 6;
+                st.particles.push({
+                  kind: 'spark',
+                  x: hit.x, y: hit.y - 10,
+                  vx: Math.cos(ang) * 44, vy: Math.sin(ang) * 24 - 28,
+                  life: 0.45, maxLife: 0.45,
+                  color: isEmp ? '#f2b45a' : '#4cc2ff',
+                });
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // 3. 环境微粒、能量球与粒子寿命推进（茶案蒸汽随动态北墙位置发射）。
+    const steamWallY = Math.min(f.wallTopY, st.cam.y - (vh * 0.5) / Math.max(0.25, st.cam.zoom)) + f.wallH;
+    st.ambientTimer += dt;
+    if (st.ambientTimer >= 0.42) {
+      st.ambientTimer = 0;
+      st.particles.push({
+        kind: 'steam', x: (f.coffeeX || 332) + (Math.random() - 0.5) * 24, y: steamWallY - 12,
+        vx: (Math.random() - 0.5) * 8, vy: -22 - Math.random() * 10,
+        life: 1.5, maxLife: 1.5, color: 'rgba(255, 248, 235, 0.48)',
+      });
+      if (st.cat.sleeping && Math.random() < 0.55) {
+        st.particles.push({
+          kind: 'text', text: 'z', x: st.cat.x + 14, y: st.cat.y - 40,
+          vx: 10, vy: -18, life: 1.4, maxLife: 1.4, color: '#f8e3b4',
+        });
+      }
+      for (const ent of st.entities.values()) {
+        if (ent.leaving || ent._moving) continue;
+        if (ent.actor.stageState === 'working' && Math.random() < 0.35) {
+          st.particles.push({
+            kind: 'text',
+            text: isEmp ? '✦' : ['<>', '{}', '✓', '⚡'][Math.floor(Math.random() * 4)],
+            x: ent.x + (Math.random() - 0.5) * 34,
+            y: ent.y - 38,
+            vx: (Math.random() - 0.5) * 14,
+            vy: -26 - Math.random() * 10,
+            life: 1.0, maxLife: 1.0,
+            color: isEmp ? '#f3cc73' : '#7dd3fc',
+          });
+        } else if (ent.actor.stageState === 'error' && Math.random() < 0.7) {
+          st.particles.push({
+            kind: 'spark', x: ent.x + (Math.random() - 0.5) * 20, y: ent.y - 64,
+            vx: (Math.random() - 0.5) * 22, vy: -32,
+            life: 0.75, maxLife: 0.75, color: '#ef5b5b',
+          });
+        }
+      }
+    }
+
+    for (let i = st.beams.length - 1; i >= 0; i--) {
+      const b = st.beams[i];
+      const target = st.entities.get(b.key);
+      if (!target) { st.beams.splice(i, 1); continue; }
+      const dx = target.x - b.x;
+      const dy = (target.y - 36) - b.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= 20) {
+        target.glow = 1.6;
+        st.trauma = Math.min(1, st.trauma + 0.35);
+        for (let pi = 0; pi < 12; pi++) {
+          const ang = (Math.PI * 2 * pi) / 12;
+          st.particles.push({ kind: 'spark', x: target.x, y: target.y - 38, vx: Math.cos(ang) * 110, vy: Math.sin(ang) * 110 - 20, life: 0.65, maxLife: 0.65, color: '#5cc8f5' });
+        }
+        st.beams.splice(i, 1);
+      } else {
+        b.x += (dx / d) * 480 * dt;
+        b.y += (dy / d) * 480 * dt;
+      }
+    }
+
+    for (let i = st.particles.length - 1; i >= 0; i--) {
+      const p = st.particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.kind === 'spark') p.vy += 170 * dt;
+      p.life -= dt;
+      if (p.life <= 0) st.particles.splice(i, 1);
+    }
+
+    // 4. Canvas 2D 世界绘制（仅绘制当前视口可见世界范围，避免离屏瓦片空转与双遍重画）。
+    const c = canvas.getContext('2d');
+    if (!c) return;
+
+    c.save();
+    c.scale(dpr, dpr);
+
+    c.fillStyle = isEmp ? '#1a100c' : '#0e141f';
+    c.fillRect(0, 0, vw, vh);
+
+    const tiles = ensureTileSet(c, tSheet, isEmp);
+    const invZoom = 1 / Math.max(0.25, st.cam.zoom);
+    const visMinX = st.cam.x - (vw * 0.5) * invZoom - 64;
+    const visMaxX = st.cam.x + (vw * 0.5) * invZoom + 64;
+    const visTopY = st.cam.y - (vh * 0.5) * invZoom;
+    const visMinY = visTopY - 64;
+    const visMaxY = st.cam.y + (vh * 0.5) * invZoom + 64;
+    const visW = visMaxX - visMinX;
+
+    // 向上动态延展：用户缩小镜头时，南侧御案贴底不动，北墙自动随视口顶沿向上退让，
+    // 中间大厅地板自然向上延展，彻底消灭北墙上方死黑顶棚与御案下方多余空地板。
+    const renderWallTopY = Math.min(f.wallTopY, visTopY);
+    const renderWallBottomY = renderWallTopY + f.wallH;
+
+    c.save();
+    c.translate(vw * 0.5 + shakeX, vh * 0.5 + shakeY);
+    c.scale(st.cam.zoom, st.cam.zoom);
+    c.translate(-st.cam.x, -st.cam.y);
+
+    // 4.1 满屏地板 + 统一暗调（北起动态北墙底沿，南止御案底沿附近，绝不在御案后方无限向下延展）。
+    const floorStartY = renderWallBottomY;
+    const floorEndY = Math.max(f.southY + 48, visMaxY);
+    if (tiles?.floorPat) {
+      c.fillStyle = tiles.floorPat;
+      c.fillRect(visMinX, floorStartY, visW, floorEndY - floorStartY);
+    } else {
+      c.fillStyle = isEmp ? '#2e2722' : '#4a3321';
+      c.fillRect(visMinX, floorStartY, visW, floorEndY - floorStartY);
+    }
+    c.fillStyle = isEmp ? 'rgba(18, 10, 8, 0.46)' : 'rgba(8, 12, 20, 0.46)';
+    c.fillRect(visMinX, floorStartY, visW, floorEndY - floorStartY);
+
+    // 4.2 北墙护墙板单遍视口裁剪平铺（锚定 renderWallTopY，紧贴画面顶沿无死黑顶棚）。
+    if (tiles?.wallTile) {
+      const tw = tiles.wallTile.width;
+      const startWx = Math.floor(visMinX / tw) * tw;
+      for (let wx = startWx; wx < visMaxX; wx += tw) {
+        c.drawImage(tiles.wallTile, wx, renderWallTopY, tw, f.wallH);
+      }
+      if (visMinY < renderWallTopY) {
+        c.fillStyle = tiles.wallTopColor;
+        c.fillRect(visMinX, visMinY, visW, renderWallTopY - visMinY);
+      }
+    } else {
+      c.fillStyle = isEmp ? '#521d16' : '#1b2638';
+      c.fillRect(visMinX, renderWallTopY, visW, f.wallH);
+    }
+
+    // 4.3 北侧居中全景落地窗 + 墙底阴影 + 窗光斜射（随动态北墙一起上移）。
+    const winImg = tiles ? (tm.winMode === 'night' ? tiles.winNight : tiles.winDay) : null;
+    const winW = f.winW;
+    const winH = f.wallH - 44;
+    const winX = f.winX;
+    const winY = renderWallTopY + 34;
+    if (winImg) {
+      const halfW = winW / 2;
+      c.drawImage(winImg, winX, winY, halfW, winH);
+      c.drawImage(winImg, winX + halfW, winY, halfW, winH);
+      c.strokeStyle = isEmp ? '#c9933b' : '#2c3d54';
+      c.lineWidth = 4;
+      c.strokeRect(winX, winY, winW, winH);
+    }
+
+    const wallSh = c.createLinearGradient(0, renderWallBottomY, 0, renderWallBottomY + 34);
+    wallSh.addColorStop(0, 'rgba(0, 0, 0, 0.42)');
+    wallSh.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    c.fillStyle = wallSh;
+    c.fillRect(visMinX, renderWallBottomY, visW, 34);
+
+    c.fillStyle = tm.windowGlow;
+    c.beginPath();
+    c.moveTo(winX + 10, renderWallBottomY);
+    c.lineTo(winX + winW - 10, renderWallBottomY);
+    c.lineTo(winX + winW + 45, renderWallBottomY + 120);
+    c.lineTo(winX - 45, renderWallBottomY + 120);
+    c.closePath();
+    c.fill();
+
+    // 4.4 工位排地毯带 + 建造蓝图框 + 御前红毯。
+    for (const band of f.rowBands) {
+      c.save();
+      c.fillStyle = 'rgba(0, 0, 0, 0.24)';
+      traceRoundedRect(c, band.x + 3, band.y + 4, band.w, band.h, 14);
+      c.fill();
+      c.fillStyle = tiles?.podPat || (isEmp ? '#4a291a' : '#242c3c');
+      traceRoundedRect(c, band.x, band.y, band.w, band.h, 14);
+      c.fill();
+      c.strokeStyle = isEmp ? 'rgba(226, 178, 84, 0.36)' : 'rgba(130, 175, 225, 0.26)';
+      c.lineWidth = 2;
+      traceRoundedRect(c, band.x + 1, band.y + 1, band.w - 2, band.h - 2, 13);
+      c.stroke();
+      c.restore();
+    }
+
+    for (const pod of f.pods) {
+      const pAnim = st.podAnims.get(pod.idx);
+      if (!pAnim || pAnim.p >= 1) continue;
+      const ev = evalPodBuildAnim(pAnim.p);
+      if (ev.blueprintAlpha > 0.01) {
+        const bw = 136 * ev.padScale;
+        const bh = 88 * ev.padScale;
+        const bx = pod.x - bw / 2;
+        const by = pod.deskY - bh / 2 - 14;
+        c.save();
+        c.globalAlpha = ev.blueprintAlpha;
+        c.fillStyle = isEmp ? 'rgba(242, 180, 90, 0.14)' : 'rgba(76, 194, 255, 0.14)';
+        traceRoundedRect(c, bx, by, bw, bh, 10);
+        c.fill();
+        c.strokeStyle = isEmp ? '#f2b45a' : '#4cc2ff';
+        c.lineWidth = 2;
+        c.setLineDash([6, 4]);
+        c.lineDashOffset = -st.elapsed * 28;
+        traceRoundedRect(c, bx, by, bw, bh, 10);
+        c.stroke();
+        c.restore();
+      }
+    }
+
+    const rug = f.rugRect;
+    c.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    c.fillRect(rug.x + 3, rug.y + 4, rug.w, rug.h);
+    c.fillStyle = tiles?.rugPat || (isEmp ? '#8b241c' : '#1e3554');
+    c.fillRect(rug.x, rug.y, rug.w, rug.h);
+    c.strokeStyle = isEmp ? '#e2b254' : 'rgba(228, 188, 112, 0.55)';
+    c.lineWidth = 3;
+    c.strokeRect(rug.x + 2, rug.y + 2, rug.w - 4, rug.h - 4);
+    c.strokeStyle = isEmp ? 'rgba(110, 24, 18, 0.65)' : 'rgba(15, 25, 42, 0.55)';
+    c.lineWidth = 1.5;
+    c.strokeRect(rug.x + 6, rug.y + 6, rug.w - 12, rug.h - 12);
+
+    // 4.5 单一 Painter's Algorithm 深度排序（家具 + 人物 + 卫星子工位）。
+    const drawList = [];
+    const propRects = [];
+
+    for (const prop of f.props) {
+      const py = prop.onNorthWall ? renderWallBottomY + (prop.wallOffsetY || 0) : prop.y;
+      if (prop.modTip) {
+        const pTL = worldToScreen(prop.x - prop.size * 0.44, py - prop.size * 0.92);
+        const pBR = worldToScreen(prop.x + prop.size * 0.44, py);
+        propRects.push({
+          id: prop.id,
+          x: pTL.x, y: pTL.y, w: pBR.x - pTL.x, h: pBR.y - pTL.y,
+          tip: isEmp ? prop.empTip : prop.modTip,
+        });
+      }
+      drawList.push({
+        depth: py,
+        draw() {
+          const pAnim = prop.podIdx !== undefined ? st.podAnims.get(prop.podIdx) : null;
+          const anim = (pAnim && pAnim.p < 1) ? evalPodBuildAnim(pAnim.p) : null;
+          if (anim && anim.alpha <= 0.01) return;
+          const shAlpha = anim ? 0.30 * anim.alpha : 0.30;
+          const shScale = anim ? Math.max(0.45, anim.sx) : 1;
+          c.fillStyle = `rgba(0, 0, 0, ${shAlpha.toFixed(3)})`;
+          c.beginPath();
+          c.ellipse(prop.x, py - 4, prop.size * 0.38 * shScale, prop.size * 0.09 * shScale, 0, 0, Math.PI * 2);
+          c.fill();
+          const drawOpts = anim ? { sx: anim.sx, sy: anim.sy, dy: anim.dropY, alpha: anim.alpha } : null;
+          if (st.hoveredPropId === prop.id) {
+            c.save();
+            c.shadowColor = isEmp ? '#f2b45a' : '#4cc2ff';
+            c.shadowBlur = 18;
+            drawPropCell(c, pSheet, prop.spriteIdx, prop.x, py, prop.size, drawOpts);
+            c.restore();
+          } else {
+            drawPropCell(c, pSheet, prop.spriteIdx, prop.x, py, prop.size, drawOpts);
+          }
+        },
+      });
+    }
+    st.propRects = propRects;
+
+    const pushAnimEntity = (x, y, roleRow, size, opts = {}) => {
+      drawList.push({
+        depth: y,
+        draw() {
+          const ph = st.elapsed + (opts.phase || roleRow * 1.1);
+          let sheet = opts.sheet || cSheet;
+          let rows = opts.rows || 8;
+          let drawRow = roleRow;
+          let frameCol = 0;
+          let bob = 0;
+          let sx = 1;
+          let sy = 1;
+          let shakeDx = 0;
+
+          if (opts.customSheet && opts.customSheet.ready && opts.customRow !== undefined && opts.customCol !== undefined) {
+            sheet = opts.customSheet;
+            rows = opts.customRows || 4;
+            drawRow = opts.customRow;
+            frameCol = opts.customCol;
+            bob = opts.customBob || 0;
+            sx = opts.customSx || 1;
+            sy = opts.customSy || 1;
+          } else if (opts.moving) {
+            const stepIdx = Math.floor((opts.walkDist || 0) / 24) % WALK_CYCLE.length;
+            frameCol = WALK_CYCLE[stepIdx];
+            const stride = Math.sin((opts.walkDist || 0) * 0.13);
+            bob = frameCol === 0 ? 0 : 4.2;
+            sy = 1 + Math.abs(stride) * 0.04;
+            sx = 1 - Math.abs(stride) * 0.03;
+          } else if (opts.sleeping) {
+            frameCol = 3;
+            const br = Math.sin(ph * 2.2);
+            sy = 1 + br * 0.035;
+            sx = 1 - br * 0.025;
+          } else if (opts.working) {
+            const cycle = (ph % 2.8);
+            frameCol = cycle < 2.2 ? 3 : 0;
+            bob = frameCol === 3 ? Math.max(0, Math.sin(ph * 13)) * 1.8 : 0;
+            sy = 1 + Math.sin(ph * 3.0) * 0.015;
+          } else if (opts.reporting) {
+            const cycle = (ph % 1.8);
+            frameCol = cycle < 1.25 ? 3 : 0;
+            if (opts.state === 'waiting_decision') {
+              bob = Math.abs(Math.sin(ph * 4.4)) * 3.5;
+            }
+          } else if (opts.hop > 0) {
+            frameCol = 1;
+            const arc = Math.sin(opts.hop * Math.PI);
+            bob = arc * 22;
+            sy = 1 + (arc - 0.35) * 0.14;
+            sx = 1 - (arc - 0.35) * 0.10;
+          } else {
+            const br = Math.sin(ph * 2.5);
+            sy = 1 + br * 0.022;
+            sx = 1 - br * 0.012;
+            if (opts.canCheckTablet && (ph % 4.6) > 3.1) frameCol = 3;
+          }
+
+          if (opts.state === 'error') {
+            shakeDx = Math.sin(st.elapsed * 44) * 2.5;
+          }
+
+          if (opts.pulseRing) {
+            const pulse = (st.elapsed * (opts.pulseRing === 'thinking' ? 1.15 : 1.8)) % 1;
+            c.save();
+            c.strokeStyle = opts.pulseRing === 'urgent'
+              ? `rgba(239, 91, 91, ${(1 - pulse) * 0.85})`
+              : opts.pulseRing === 'thinking'
+                ? (isEmp ? `rgba(242, 180, 90, ${(1 - pulse) * 0.62})` : `rgba(76, 194, 255, ${(1 - pulse) * 0.68})`)
+                : `rgba(251, 191, 36, ${(1 - pulse) * 0.85})`;
+            c.lineWidth = opts.pulseRing === 'thinking' ? 2.2 : 2.8;
+            c.beginPath();
+            c.ellipse(x, y - 3, size * (0.34 + pulse * 0.24), 7 + pulse * 7, 0, 0, Math.PI * 2);
+            c.stroke();
+            c.restore();
+          }
+
+          if (opts.selected) {
+            c.strokeStyle = isEmp ? '#f2b45a' : '#4cc2ff';
+            c.lineWidth = 2.6;
+            c.beginPath();
+            c.ellipse(x, y - 3, size * 0.36, 9, 0, 0, Math.PI * 2);
+            c.stroke();
+          }
+          if (opts.glow > 0) {
+            c.fillStyle = 'rgba(76, 194, 255, 0.34)';
+            c.beginPath(); c.arc(x, y - size * 0.48, size * 0.50, 0, Math.PI * 2); c.fill();
+          }
+
+          const pop = opts.popScale ?? 1;
+          const alpha = opts.alpha ?? 1;
+          if (pop <= 0.02 || alpha <= 0.01) return;
+          const shScale = Math.max(0.68, 1 - bob / 42) * Math.min(1.15, pop);
+          c.save();
+          if (alpha < 1) c.globalAlpha *= alpha;
+          c.fillStyle = 'rgba(0, 0, 0, 0.40)';
+          c.beginPath();
+          c.ellipse(x + shakeDx, y - 2, size * 0.28 * shScale, 7 * shScale, 0, 0, Math.PI * 2);
+          c.fill();
+
+          if (!drawAnimChar(c, sheet, drawRow, frameCol, x + shakeDx, y - bob, size, {
+            flip: Boolean(opts.flip), sx: sx * pop, sy: sy * pop, rows,
+          })) {
+            const fbRow = opts.fallbackRow !== undefined ? opts.fallbackRow : roleRow;
+            drawAnimChar(c, cSheet, fbRow, frameCol, x + shakeDx, y - bob, size, {
+              flip: Boolean(opts.flip), sx: sx * pop, sy: sy * pop, rows: 8,
+            });
+          }
+          c.restore();
+
+          if (opts.state === 'waiting_decision' || opts.showBang) {
+            const bOff = Math.abs(Math.sin(st.elapsed * 5.2)) * 7;
+            c.save();
+            c.font = 'bold 22px system-ui, sans-serif';
+            c.textAlign = 'center';
+            c.lineWidth = 4;
+            c.strokeStyle = '#1b1410';
+            c.strokeText('!', x, y - size - 8 - bOff);
+            c.fillStyle = opts.pulseRing === 'urgent' ? '#f87171' : '#fbbf24';
+            c.fillText('!', x, y - size - 8 - bOff);
+            c.restore();
+          }
+        },
+      });
+    };
+
+    // 首辅/秘书（单表 4×3 全套 12 动作同源：待机/行走/端板/挥手×2/跳一跳/引路/开口汇报/记录/端茶/急警，绝不跨表变脸）
+    const secSc = worldToScreen(sec.x, sec.y);
+    sec.sx = secSc.x; sec.sy = secSc.y;
+    const secUnified = Boolean(secSheet?.ready);
+    const secOpts = {
+      sheet: secUnified ? secSheet : cSheet,
+      rows: secUnified ? 3 : 8,
+      fallbackRow: 0,
+      moving: Boolean(sec._moving),
+      walkDist: sec.walkDist,
+      selected: !curSel,
+      flip: sec.faceLeft,
+      hop: sec.hop || 0,
+      canCheckTablet: true,
+    };
+    if (!sec._moving && secUnified) {
+      if (sec.mode === 'attention' && curAttn) {
+        const g = curAttn.gesture || 'wave';
+        secOpts.pulseRing = g === 'urgent' || curAttn.kind === 'question' ? 'urgent' : 'warn';
+        secOpts.showBang = g === 'urgent' || curAttn.kind === 'question';
+        if (g === 'wave') {
+          const wCol = Math.floor(st.elapsed * 3.4) % 2;
+          secOpts.customSheet = secSheet;
+          secOpts.customRows = 3;
+          secOpts.customRow = 1;
+          secOpts.customCol = wCol; // wave1 / wave2
+          secOpts.customBob = Math.abs(Math.sin(st.elapsed * 4.5)) * 4;
+        } else if (g === 'jump') {
+          const arc = Math.sin((sec.hop || 0) * Math.PI);
+          secOpts.customSheet = secSheet;
+          secOpts.customRows = 3;
+          secOpts.customRow = 1;
+          secOpts.customCol = sec.hop > 0.1 ? 2 : (Math.floor(st.elapsed * 3) % 2);
+          secOpts.customBob = arc * 26;
+          secOpts.customSy = 1 + (arc - 0.3) * 0.14;
+          secOpts.customSx = 1 - (arc - 0.3) * 0.10;
+        } else {
+          const arc = Math.sin((sec.hop || 0) * Math.PI);
+          secOpts.customSheet = secSheet;
+          secOpts.customRows = 3;
+          secOpts.customRow = sec.hop > 0.15 ? 1 : 2;
+          secOpts.customCol = sec.hop > 0.15 ? 2 : 3; // jump / urgent
+          secOpts.customBob = arc * 22;
+        }
+      } else if (sec.mode === 'escort') {
+        // 提前在工位前迎候：伸手引导姿势（Row 1 Col 3）
+        secOpts.customSheet = secSheet;
+        secOpts.customRows = 3;
+        secOpts.customRow = 1;
+        secOpts.customCol = 3;
+        secOpts.customBob = Math.abs(Math.sin(st.elapsed * 3.2)) * 1.5;
+      } else if (sec.mode === 'brief' || sec.mode === 'meet_report') {
+        const talkAlt = Math.floor(st.elapsed * 2.2) % 2;
+        secOpts.customSheet = secSheet;
+        secOpts.customRows = 3;
+        secOpts.customRow = 2;
+        secOpts.customCol = talkAlt; // 0=talk, 1=notes
+        secOpts.customBob = Math.abs(Math.sin(st.elapsed * 5)) * 1.6;
+      } else if (sec.mode === 'present') {
+        secOpts.customSheet = secSheet;
+        secOpts.customRows = 3;
+        secOpts.customRow = 1;
+        secOpts.customCol = 3; // guide
+        secOpts.customBob = Math.sin((sec.hop || 0) * Math.PI) * 14;
+      } else if (sec.mode === 'thinking') {
+        // 思考指令动作：在「专注看平板/托腮深思(Row0 Col3)」与「提笔推演记录(Row2 Col1)」间平滑交替，配轻微思考律动与光环。
+        const thinkCycle = st.elapsed % 4.0;
+        secOpts.customSheet = secSheet;
+        secOpts.customRows = 3;
+        if (thinkCycle < 2.2) {
+          secOpts.customRow = 0;
+          secOpts.customCol = 3; // deep focus / thinking pose
+        } else {
+          secOpts.customRow = 2;
+          secOpts.customCol = 1; // writing notes / analyzing
+        }
+        secOpts.customSy = 1 + Math.sin(st.elapsed * 3.4) * 0.025;
+        secOpts.customSx = 1 - Math.sin(st.elapsed * 3.4) * 0.014;
+        secOpts.customBob = Math.max(0, Math.sin(st.elapsed * 3.4)) * 1.4;
+        secOpts.pulseRing = 'thinking';
+      } else if (sec.mode === 'patrol') {
+        secOpts.customSheet = secSheet;
+        secOpts.customRows = 3;
+        secOpts.customRow = 2;
+        secOpts.customCol = 1; // notes
+      } else if (sec.mode === 'coffee') {
+        secOpts.customSheet = secSheet;
+        secOpts.customRows = 3;
+        secOpts.customRow = 2;
+        secOpts.customCol = 2; // coffee / tea
+        secOpts.customSy = 1 + Math.sin(st.elapsed * 2.4) * 0.02;
+      }
+    } else if (sec.mode === 'attention' && curAttn) {
+      secOpts.pulseRing = curAttn.gesture === 'urgent' || curAttn.kind === 'question' ? 'urgent' : 'warn';
+      secOpts.showBang = true;
+    }
+    pushAnimEntity(sec.x, sec.y, 0, 96, secOpts);
+
+    // 橘猫 / 御猫（单表 4×3 全套 12 帧同源：4 帧侧面小跑 + 坐/洗脸/摇尾/熟睡 + 伸懒腰/扑跳/眯眼笑/揣手手，绝不跨表变脸）
+    const catSc = worldToScreen(cat.x, cat.y);
+    cat.sx = catSc.x; cat.sy = catSc.y;
+    const catUnified = Boolean(catSheet?.ready);
+    const catOpts = {
+      sheet: catUnified ? catSheet : cSheet,
+      rows: catUnified ? 3 : 8,
+      fallbackRow: 7,
+      moving: catMoved,
+      walkDist: cat.walkDist,
+      sleeping: cat.sleeping,
+      hop: cat.hop,
+      flip: cat.faceLeft,
+    };
+    if (catUnified) {
+      catOpts.customSheet = catSheet;
+      catOpts.customRows = 3;
+      if (cat.hop > 0.05) {
+        const arc = Math.sin(cat.hop * Math.PI);
+        catOpts.customRow = 2;
+        catOpts.customCol = 1; // pounce hop
+        catOpts.customBob = arc * 22;
+        catOpts.customSy = 1 + (arc - 0.3) * 0.14;
+        catOpts.customSx = 1 - (arc - 0.3) * 0.10;
+      } else if (catMoved) {
+        const trotCol = Math.floor((cat.walkDist || 0) / 16) % 4;
+        catOpts.customRow = 0; // 侧面 4 帧小跑（原图面朝右，向左自动 flip）
+        catOpts.customCol = trotCol;
+        catOpts.customBob = (trotCol === 1 || trotCol === 3) ? 2.4 : 0;
+        catOpts.customSx = 1.04;
+      } else if (cat.sleeping) {
+        catOpts.customRow = 1;
+        catOpts.customCol = 3; // curled sleep
+        const br = Math.sin(st.elapsed * 2.2);
+        catOpts.customSy = 1 + br * 0.035;
+        catOpts.customSx = 1 - br * 0.025;
+      } else if (cat.state === 'groom') {
+        catOpts.customRow = 1;
+        catOpts.customCol = 1; // groom
+        catOpts.customSy = 1 + Math.sin(st.elapsed * 5.2) * 0.03;
+      } else if (cat.state === 'wag') {
+        catOpts.customRow = 1;
+        catOpts.customCol = 2; // happy wag
+        catOpts.customBob = Math.abs(Math.sin(st.elapsed * 4)) * 1.8;
+      } else if (cat.state === 'stretch') {
+        const stretchP = Math.sin(st.elapsed * 2.2) * 0.06;
+        catOpts.customRow = 2;
+        catOpts.customCol = 0; // yoga stretch
+        catOpts.customSx = 1.04 + Math.max(0, stretchP);
+        catOpts.customSy = 1 - Math.max(0, stretchP) * 0.7;
+      } else if (cat.state === 'blink') {
+        catOpts.customRow = 2;
+        catOpts.customCol = 2; // happy blink smile
+        catOpts.customSy = 1 + Math.sin(st.elapsed * 2.4) * 0.02;
+      } else if (cat.state === 'loaf') {
+        catOpts.customRow = 2;
+        catOpts.customCol = 3; // cozy cat loaf
+        catOpts.customSy = 1 + Math.sin(st.elapsed * 2.0) * 0.025;
+      } else {
+        catOpts.customRow = 1;
+        catOpts.customCol = 0; // sit idle
+        catOpts.customSy = 1 + Math.sin(st.elapsed * 2.5) * 0.02;
+      }
+    }
+    pushAnimEntity(cat.x, cat.y, catUnified ? 1 : 7, 64, catOpts);
+
+    // Worker 与卫星子工位（严格使用入场锁定的 lockedSprite，同角色 4 帧始终来自同一张精灵表的同一行，绝不中途变脸）
+    for (const ent of st.entities.values()) {
+      const sc = worldToScreen(ent.x, ent.y);
+      ent.sx = sc.x; ent.sy = sc.y;
+      const isWorkingSeated = !ent.leaving && !ent._moving && ent.actor.stageState === 'working';
+      const isReporting = !ent.leaving && !ent._moving && ent.actor.stageState !== 'working';
+      const sp = ent.lockedSprite || {
+        sheet: ent.actor.spriteSheet === 'extra' ? 'extra' : 'base',
+        row: ent.actor.spriteRow ?? ent.actor.role.spriteIdx,
+        fallbackBaseRow: ent.actor.fallbackBaseRow ?? ent.actor.role.spriteIdx,
+      };
+      const useExtra = sp.sheet === 'extra' && Boolean(exSheet?.ready);
+      const workerRow = useExtra ? sp.row : (sp.sheet === 'extra' ? sp.fallbackBaseRow : sp.row);
+      pushAnimEntity(ent.x, ent.y, workerRow, 96, {
+        sheet: useExtra ? exSheet : cSheet,
+        rows: useExtra ? 4 : 8,
+        fallbackRow: sp.fallbackBaseRow,
+        moving: Boolean(ent._moving),
+        walkDist: ent.walkDist,
+        working: isWorkingSeated,
+        reporting: isReporting,
+        state: ent.actor.stageState,
+        selected: curSel === ent.actor.key,
+        glow: ent.glow,
+        alpha: ent.spawnFade ?? 1,
+        popScale: ent.spawnFade !== undefined && ent.spawnFade < 1 ? 0.65 + 0.35 * easeOutBack(ent.spawnFade) : 1,
+        flip: ent.faceLeft,
+        phase: ent.phase,
+      });
+
+      if (!ent.leaving && !ent._moving && ent.podIdx >= 0 && ent.actor.subs?.length > 0) {
+        const pod = f.pods[ent.podIdx];
+        if (pod) {
+          const subs = ent.actor.subs;
+          const subRects = [];
+          subs.forEach((sub, si) => {
+            const spot = pod.subSpots[si % pod.subSpots.length];
+            const sk = `${ent.actor.key}:${sub.id}`;
+            const sAnim = st.subAnims.get(sk);
+            const p = sAnim ? sAnim.p : 1;
+            const lineP = easeOutCubic(Math.min(1, p / 0.45));
+            const padP = p >= 1 ? 1 : easeOutBack(Math.min(1, Math.max(0, (p - 0.10) / 0.45)));
+            const deskP = p >= 1 ? 1 : easeOutBack(Math.min(1, Math.max(0, (p - 0.24) / 0.50)));
+            const charP = p >= 1 ? 1 : easeOutBack(Math.min(1, Math.max(0, (p - 0.36) / 0.52)));
+
+            const fromX = pod.x + (spot.x < pod.x ? -40 : 40);
+            const fromY = pod.deskY - 12;
+            const toX = fromX + (spot.x - fromX) * lineP;
+            const toY = fromY + (spot.deskY - 10 - fromY) * lineP;
+            c.save();
+            c.strokeStyle = isEmp ? 'rgba(242, 180, 90, 0.48)' : 'rgba(76, 194, 255, 0.48)';
+            c.lineWidth = 1.6;
+            c.setLineDash([4, 3]);
+            c.lineDashOffset = -st.elapsed * 18;
+            c.beginPath();
+            c.moveTo(fromX, fromY);
+            c.quadraticCurveTo((fromX + toX) * 0.5, Math.min(fromY, toY) - 10, toX, toY);
+            c.stroke();
+            c.restore();
+
+            if (padP > 0.02) {
+              const mw = 58 * padP;
+              const mh = 42 * padP;
+              const mx0 = spot.x - mw / 2;
+              const my0 = spot.deskY - mh + 6;
+              c.save();
+              c.fillStyle = isEmp ? 'rgba(92, 46, 26, 0.52)' : 'rgba(24, 46, 72, 0.56)';
+              traceRoundedRect(c, mx0, my0, mw, mh, 7);
+              c.fill();
+              c.strokeStyle = isEmp ? 'rgba(242, 180, 90, 0.46)' : 'rgba(76, 194, 255, 0.46)';
+              c.lineWidth = 1.25;
+              traceRoundedRect(c, mx0 + 0.5, my0 + 0.5, mw - 1, mh - 1, 7);
+              c.stroke();
+              c.restore();
+            }
+
+            if (deskP > 0.02) {
+              const deskDrop = p >= 1 ? 0 : (1 - Math.min(1, (p - 0.24) / 0.40)) * -18;
+              const deskAlpha = p >= 1 ? 1 : Math.min(1, Math.max(0, (p - 0.24) / 0.22));
+              drawList.push({
+                depth: spot.deskY,
+                draw() {
+                  c.fillStyle = `rgba(0, 0, 0, ${(0.26 * deskAlpha).toFixed(3)})`;
+                  c.beginPath();
+                  c.ellipse(spot.x, spot.deskY - 2, 22 * Math.min(1.1, deskP), 5 * Math.min(1.1, deskP), 0, 0, Math.PI * 2);
+                  c.fill();
+                  drawPropCell(c, pSheet, 1, spot.x, spot.deskY, 58, {
+                    sx: deskP, sy: deskP, dy: deskDrop, alpha: deskAlpha,
+                  });
+                },
+              });
+            }
+
+            if (charP > 0.02) {
+              const charAlpha = p >= 1 ? 1 : Math.min(1, Math.max(0, (p - 0.36) / 0.20));
+              pushAnimEntity(spot.x, spot.y, sub.spriteIdx, 54, {
+                working: true,
+                selected: curSubKey === sk,
+                flip: spot.faceLeft,
+                phase: si * 1.4,
+                popScale: charP,
+                alpha: charAlpha,
+              });
+            }
+
+            subRects.push({
+              id: sub.id,
+              subKey: sk,
+              parentKey: ent.actor.key,
+              name: sub.name,
+              label: sub.label || '',
+              prompt: sub.prompt || '',
+              taskText: sub.taskText || '',
+              reply: sub.reply || '',
+              model: sub.model || '',
+              status: sub.status,
+              sessionId: sub.sessionId || null,
+              parentSessionId: sub.parentSessionId || ent.actor.sessionId || null,
+              mode: sub.mode || 'continuable',
+              simulated: Boolean(ent.actor.simulated),
+              parentTitle: ent.actor.shortTitle,
+              roleName: isEmp ? ent.actor.role.emp : ent.actor.role.mod,
+              x: spot.x,
+              y: spot.y,
+              sx: 0,
+              sy: 0,
+            });
+          });
+          st.subRects.set(ent.actor.key, subRects);
+        }
+      } else {
+        st.subRects.delete(ent.actor.key);
+      }
+    }
+
+    drawList.sort((a, b) => a.depth - b.depth);
+    for (const item of drawList) item.draw();
+
+    // 4.6 暖灯光晕、能量球与环境微粒。
+    if (tm.lampAlpha > 0) {
+      const drawGlow = (gx, gy, rad, col) => {
+        const lg = c.createRadialGradient(gx, gy, 4, gx, gy, rad);
+        lg.addColorStop(0, col);
+        lg.addColorStop(1, 'rgba(0,0,0,0)');
+        c.fillStyle = lg;
+        c.beginPath(); c.arc(gx, gy, rad, 0, Math.PI * 2); c.fill();
+      };
+      drawGlow(f.centerX - 42, f.audienceDeskY - 48, 150, `rgba(255, 210, 125, ${tm.lampAlpha})`);
+      drawGlow(f.relayX || (f.worldW - 150), renderWallBottomY + 10, 115, isEmp ? `rgba(255, 175, 85, ${tm.lampAlpha * 0.8})` : `rgba(72, 180, 255, ${tm.lampAlpha * 0.9})`);
+    }
+
+    for (const b of st.beams) {
+      const g = c.createRadialGradient(b.x, b.y, 2, b.x, b.y, 26);
+      g.addColorStop(0, '#ffffff'); g.addColorStop(0.4, '#4cc2ff'); g.addColorStop(1, 'rgba(76,194,255,0)');
+      c.fillStyle = g;
+      c.beginPath(); c.arc(b.x, b.y, 26, 0, Math.PI * 2); c.fill();
+    }
+
+    for (const p of st.particles) {
+      const alpha = Math.max(0, p.life / (p.maxLife || 0.8));
+      c.save();
+      c.globalAlpha = alpha;
+      if (p.kind === 'text') {
+        c.font = 'bold 13px ui-monospace, monospace';
+        c.textAlign = 'center';
+        c.fillStyle = p.color;
+        c.fillText(p.text, p.x, p.y);
+      } else if (p.kind === 'steam' || p.kind === 'dust') {
+        c.fillStyle = p.color;
+        const r = p.kind === 'steam' ? 3 + (1 - alpha) * 4 : 2.5;
+        c.beginPath(); c.arc(p.x, p.y, r, 0, Math.PI * 2); c.fill();
+      } else {
+        c.fillStyle = p.color;
+        c.fillRect(p.x - 2, p.y - 2, 5, 5);
+      }
+      c.restore();
+    }
+
+    c.restore();
+
+    // 4.7 氛围色调与边缘暗角。
+    c.fillStyle = tm.tint;
+    c.fillRect(0, 0, vw, vh);
+    const vig = c.createRadialGradient(vw * 0.5, vh * 0.48, Math.min(vw, vh) * 0.36, vw * 0.5, vh * 0.5, Math.max(vw, vh) * 0.80);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.34)');
+    c.fillStyle = vig;
+    c.fillRect(0, 0, vw, vh);
+    c.restore();
+
+    // 5. 同步高清矢量 DOM 名牌与气泡（读写分离杜绝强制回流 + 先回收子代理 DOM 再删缓存杜绝僵尸节点）。
+    if (!hud) return;
+    if (!st.hudNodes) st.hudNodes = { sec: null, actors: new Map() };
+    const cache = st.hudNodes;
+
+    // 5.1 彻底回收已离场会话挂载在 hud 上的子代理 DOM，再从缓存移除。
+    const liveKeys = new Set(curD.actors.map((a) => a.key));
+    for (const [k, pair] of [...cache.actors.entries()]) {
+      if (liveKeys.has(k)) continue;
+      if (pair?.subs) {
+        for (const n of pair.subs.values()) n.remove();
+        pair.subs.clear();
+      }
+      cache.actors.delete(k);
+    }
+
+    // 5.2 切换紧凑档位 class（变更时标记重新测宽）。
+    const showBubbles = st.cam.zoom >= 0.45;
+    const isCompactHud = st.cam.zoom < 0.88;
+    const isTightHud = st.cam.zoom < 0.68;
+    let modeChanged = false;
+    if (hud.classList.contains('is-compact') !== isCompactHud) {
+      hud.classList.toggle('is-compact', isCompactHud);
+      modeChanged = true;
+    }
+    if (hud.classList.contains('is-tight') !== isTightHud) {
+      hud.classList.toggle('is-tight', isTightHud);
+      modeChanged = true;
+    }
+    if (modeChanged) st.hudMeasureDirty = true;
+
+    const ordered = [...curD.actors].sort((a, b) => {
+      const ea = st.entities.get(a.key);
+      const eb = st.entities.get(b.key);
+      return (ea?.sy || 0) - (eb?.sy || 0);
+    });
+
+    // 5.3 Pass 1（纯读阶段）：收集/刷新 DOM 引用，并在需要时批量读取 offsetWidth（零 style 写操作，杜绝 layout thrashing）。
+    const needMeasure = Boolean(st.hudMeasureDirty) || st.frameNo % 60 === 1;
+    st.hudMeasureDirty = false;
+    const pairs = [];
+    for (const a of ordered) {
+      const ent = st.entities.get(a.key);
+      if (!ent) continue;
+      let pair = cache.actors.get(a.key);
+      if (!pair || (pair.tag && !pair.tag.isConnected) || (pair.bub && !pair.bub.isConnected)) {
+        pair = {
+          tag: hud.querySelector(`[data-iso-actor="${CSS.escape(a.key)}"]`),
+          bub: hud.querySelector(`[data-iso-bub="${CSS.escape(a.key)}"]`),
+          halfW: 0,
+          subs: pair?.subs || new Map(),
+        };
+        cache.actors.set(a.key, pair);
+      }
+      if (pair.tag && (!pair.halfW || needMeasure)) {
+        pair.halfW = Math.max(36, (pair.tag.offsetWidth || 108) * 0.5);
+      }
+      pairs.push({ a, ent, pair });
+    }
+
+    // 5.4 Pass 2（纯写阶段）：统一执行左右去重叠与坐标写入。
+    if (!cache.sec || !cache.sec.isConnected) cache.sec = hud.querySelector('[data-iso="sec"]');
+    if (!cache.secBub || !cache.secBub.isConnected) cache.secBub = hud.querySelector('[data-iso="sec-bub"]');
+    if (cache.sec) {
+      cache.sec.style.left = `${st.sec.sx}px`;
+      cache.sec.style.top = `${st.sec.sy + 4}px`;
+      if (cache.sec.dataset.placed !== '1') cache.sec.dataset.placed = '1';
+    }
+    if (cache.secBub) {
+      const bubText = curAttn?.message || st.sec.chatter || '';
+      if (bubText) {
+        if (cache.secBub.dataset.txt !== bubText) {
+          cache.secBub.textContent = bubText;
+          cache.secBub.dataset.txt = bubText;
+        }
+        const cls = curAttn
+          ? `ng-iso-bub sec-call${curAttn.kind === 'question' || curAttn.gesture === 'urgent' ? ' urgent' : ''}`
+          : (st.sec.mode === 'thinking' ? 'ng-iso-bub sec-think' : 'ng-iso-bub sec-chatter');
+        if (cache.secBub.className !== cls) cache.secBub.className = cls;
+        cache.secBub.dataset.active = '1';
+        cache.secBub.style.left = `${st.sec.sx}px`;
+        cache.secBub.style.top = `${st.sec.sy - 96 * st.cam.zoom}px`;
+        if (cache.secBub.dataset.placed !== '1') cache.secBub.dataset.placed = '1';
+      } else {
+        cache.secBub.dataset.active = '0';
+      }
+    }
+
+    const placed = [];
+    const deoverlap = (x, y, halfW) => {
+      let outX = x;
+      for (let pass = 0; pass < 4; pass++) {
+        let hit = null;
+        for (const p of placed) {
+          if (Math.abs(p.y - y) < 16 && Math.abs(p.x - outX) < p.halfW + halfW) { hit = p; break; }
+        }
+        if (!hit) break;
+        outX = hit.x + (outX >= hit.x ? 1 : -1) * (hit.halfW + halfW + 4);
+      }
+      placed.push({ x: outX, y, halfW });
+      return outX;
+    };
+
+    for (const { a, ent, pair } of pairs) {
+      const isSeated = ent.podIdx >= 0 && !ent.leaving && !ent._moving;
+      if (pair.tag) {
+        const top = ent.sy + (isSeated ? 38 : 6) * st.cam.zoom;
+        pair.tag.style.left = `${deoverlap(ent.sx, top, pair.halfW || 54)}px`;
+        pair.tag.style.top = `${top}px`;
+        if (pair.tag.dataset.placed !== '1') pair.tag.dataset.placed = '1';
+      }
+      if (pair.bub) {
+        pair.bub.style.display = showBubbles ? 'block' : 'none';
+        pair.bub.style.left = `${ent.sx}px`;
+        pair.bub.style.top = `${ent.sy - 88 * st.cam.zoom}px`;
+        if (pair.bub.dataset.placed !== '1') pair.bub.dataset.placed = '1';
+      }
+
+      const subList = st.subRects.get(a.key) || [];
+      const subCache = pair.subs || (pair.subs = new Map());
+      const liveSubIds = new Set(subList.map((s) => s.id));
+      for (const sid of [...subCache.keys()]) {
+        if (!liveSubIds.has(sid)) {
+          subCache.get(sid)?.remove();
+          subCache.delete(sid);
+        }
+      }
+      for (const s of subList) {
+        const sc = worldToScreen(s.x, s.y);
+        s.sx = sc.x; s.sy = sc.y;
+        let node = subCache.get(s.id);
+        if (!node || !node.isConnected) {
+          node = document.createElement('div');
+          node.className = 'ng-iso-subtag';
+          node.setAttribute('data-iso-sub', s.id);
+          hud.appendChild(node);
+          subCache.set(s.id, node);
+        }
+        const label = (s.name || '?').slice(0, 12);
+        const st2 = s.status === 'running' ? 'run' : s.status === 'done' ? 'done' : 'idle';
+        const isSubSelected = curSubKey === s.subKey;
+        const nextCls = `ng-iso-subtag ${st2}${isSubSelected ? ' selected' : ''}`;
+        if (node.dataset.label !== label) { node.textContent = label; node.dataset.label = label; }
+        if (node.dataset.cls !== nextCls) { node.dataset.cls = nextCls; node.className = nextCls; }
+        node.style.left = `${sc.x}px`;
+        node.style.top = `${sc.y + 4}px`;
+        const showSubTag = curSel === a.key
+          || isSubSelected
+          || st.hoveredPropId === `actor:${a.key}`
+          || st.hoveredPropId === `sub:${s.id}`;
+        node.style.display = showSubTag ? 'block' : 'none';
+      }
+    }
   };
-};
+})();
+
+    /* ===== src/client/pixel-world.js ===== */
+/**
+ * 像素殿 / 像素厅 React 壳与交互控制组件：
+ * - WorkerInlineStrip：像素殿浮窗内选中 Worker 后的 36px 极薄内阁状态条与详情折叠区
+ * - PixelWorldStage：单点镜头适配（消除切停靠方向/首帧缩放闪跳）、拖拽缩放与实体同步、
+ *   名牌渲染（紧凑档优先展示任务标题，清晰可辨），物理与画布绘制交由 pixel-renderer.js，
+ *   布局与稳定席位分配交由 pixel-layout.js。
+ */
 
 /**
- * 方案 A 专属：36px 极薄内阁状态条 + 可折叠扩展区（顺位容灾链 / 下级子代理 / 本轮验收证据）。
- * 平时扩展区收起，下方 95% 面积让给 DSH 原生 conversation.content。
+ * 选中 Worker 或其下级子代理后在浮窗顶部展示的内阁状态条与可折叠详情区。
+ * @param {object} props 组件属性：snapshot/actor/subagent/persona/ctx/onBackToSecretary/onBackToWorker/onSelectSubagent。
+ * @returns {React.ReactElement|null}
  */
 NeigeClient.WorkerInlineStrip = function WorkerInlineStrip({
   snapshot,
   actor,
+  subagent = null,
   persona,
   ctx,
   onBackToSecretary,
+  onBackToWorker,
+  onSelectSubagent,
 }) {
   const [extrasOpen, setExtrasOpen] = useState(false);
   const L = NeigeClient.copy(persona);
   const H = NeigeClient.helpers;
   if (!actor) return null;
 
+  // 1. 区分当前正在查看的是父 Worker 还是某个下级子代理，计算展示元数据与全屏会话目标。
   const { task, run, role } = actor;
   const roleName = persona === 'emperor' ? role.emp : role.mod;
   const chain = actor.fallbackChain || [];
@@ -1853,41 +4894,73 @@ NeigeClient.WorkerInlineStrip = function WorkerInlineStrip({
     ? `${run.boundModel.provider}/${run.boundModel.model}`
     : (run?.requestedModel?.provider && run?.requestedModel?.model ? `${run.requestedModel.provider}/${run.requestedModel.model}` : '');
   const activeChainIdx = chain.findIndex((r) => `${r.provider}/${r.model}` === curKey);
-  const subs = Array.isArray(run?.subagents) ? run.subagents : [];
+  const subs = Array.isArray(actor.allSubs) && actor.allSubs.length > 0
+    ? actor.allSubs
+    : (Array.isArray(actor.subs) && actor.subs.length > 0
+      ? actor.subs
+      : (Array.isArray(run?.subagents) ? run.subagents : []));
   const evList = (snapshot?.evidence || []).filter((e) => e.taskId === task?.id && (!run?.id || e.runId === run.id));
   const extrasCount = subs.length + evList.length;
+  const fmtSubStatus = NeigeClient.formatSubagentStatus || ((s) => s || '运行中');
+  const fullTarget = subagent
+    ? (NeigeClient.buildSubagentSessionTarget ? NeigeClient.buildSubagentSessionTarget(subagent, run) : null)
+    : (run?.sessionId && !run?.simulated ? run.sessionId : null);
+  const subTaskText = subagent
+    ? (subagent.taskText || subagent.label || subagent.prompt || '').replace(/\s+/g, ' ').trim()
+    : '';
 
   return h(React.Fragment, null,
     h('div', { className: 'ng-wk-strip' },
       h('div', { className: 'ng-wk-strip-left' },
-        h('button', {
-          type: 'button',
-          className: 'ng-btn primary sm',
-          onClick: onBackToSecretary,
-          title: `返回${L.secretary}主会话（快捷键 Esc）`,
-        }, `← 返回${L.secretary} (Esc)`),
-        h('span', { className: 'ng-pw-role-chip', style: { background: role.color } }, roleName),
-        h('strong', { className: 'ng-truncate', style: { fontSize: 12.5, maxWidth: 260 }, title: task?.title || '' }, task?.title || ''),
-        chain.length > 0
-          ? h('span', { className: 'ng-pw-relay-inline', title: chain.map((r, i) => `#${i + 1} ${r.provider}/${r.model}`).join(' → ') },
-            '⚡',
-            chain.map((r, i) => {
-              const isDown = activeChainIdx >= 0 && i < activeChainIdx;
-              const isOn = i === activeChainIdx || (activeChainIdx < 0 && i === 0);
-              return h('span', { key: `${r.provider}/${r.model}/${i}`, className: `ng-pw-rdot${isDown ? ' down' : isOn ? ' on' : ''}` }, `#${i + 1} ${r.provider}`);
-            }))
-          : h('span', { className: 'ng-metric-pill ng-mono' }, curModelText)),
+        subagent
+          ? h(React.Fragment, null,
+            h('button', {
+              type: 'button',
+              className: 'ng-btn primary sm',
+              onClick: onBackToWorker,
+              title: `返回上级 ${roleName} 对话（快捷键 Esc）`,
+            }, '← 上级 (Esc)'),
+            h('button', {
+              type: 'button',
+              className: 'ng-btn ghost sm',
+              onClick: onBackToSecretary,
+              title: `直接返回${L.secretary}主会话`,
+            }, L.secretary),
+            h('span', { className: 'ng-pw-role-chip is-sub' }, '子代理'),
+            h('strong', { className: 'ng-truncate', style: { fontSize: 12.5, maxWidth: 110 }, title: subagent.name || '' }, subagent.name || 'subagent'),
+            h('span', { className: 'ng-metric-pill' }, fmtSubStatus(subagent.status)),
+            subTaskText
+              ? h('span', { className: 'ng-muted ng-truncate', style: { maxWidth: 190, fontSize: 11.5 }, title: subTaskText }, subTaskText)
+              : null)
+          : h(React.Fragment, null,
+            h('button', {
+              type: 'button',
+              className: 'ng-btn primary sm',
+              onClick: onBackToSecretary,
+              title: `返回${L.secretary}主会话（快捷键 Esc）`,
+            }, `← 返回${L.secretary} (Esc)`),
+            h('span', { className: 'ng-pw-role-chip', style: { background: role.color } }, roleName),
+            h('strong', { className: 'ng-truncate', style: { fontSize: 12.5, maxWidth: 200 }, title: task?.title || '' }, task?.title || ''),
+            chain.length > 0
+              ? h('span', { className: 'ng-pw-relay-inline', title: chain.map((r, i) => `#${i + 1} ${r.provider}/${r.model}`).join(' → ') },
+                '⚡',
+                chain.map((r, i) => {
+                  const isDown = activeChainIdx >= 0 && i < activeChainIdx;
+                  const isOn = i === activeChainIdx || (activeChainIdx < 0 && i === 0);
+                  return h('span', { key: `${r.provider}/${r.model}/${i}`, className: `ng-pw-rdot${isDown ? ' down' : isOn ? ' on' : ''}` }, `#${i + 1} ${r.provider}`);
+                }))
+              : h('span', { className: 'ng-metric-pill ng-mono' }, curModelText))),
       h('div', { className: 'ng-wk-strip-right' },
         h('button', {
           type: 'button',
           className: 'ng-btn sm',
           onClick: () => setExtrasOpen((v) => !v),
-        }, `详情与证据${extrasCount > 0 ? ` (${extrasCount})` : ''} ${extrasOpen ? '▴' : '▾'}`),
-        run?.sessionId && !run?.simulated
+        }, `详情${extrasCount > 0 ? ` (${extrasCount})` : ''} ${extrasOpen ? '▴' : '▾'}`),
+        fullTarget
           ? h('button', {
             type: 'button',
             className: 'ng-btn ghost sm',
-            onClick: () => H.openNativeSession(ctx, run.sessionId),
+            onClick: () => H.openNativeSession(ctx, fullTarget),
           }, '全屏 ↗')
           : null)),
 
@@ -1902,10 +4975,21 @@ NeigeClient.WorkerInlineStrip = function WorkerInlineStrip({
       h('div', { className: 'ng-wk-exbox' },
         h('div', { className: 'ng-wk-exk' }, `下级子代理 (${subs.length})`),
         subs.length > 0
-          ? subs.map((s) => h('div', { key: s.id || s.name, style: { fontSize: 11.5 } },
-            h('strong', null, `${s.code || ''} ${s.name || 'subagent'}`),
-            ' · ',
-            h('span', { className: 'ng-muted' }, s.status || 'running')))
+          ? subs.map((s) => {
+            const sTask = (s.taskText || s.label || s.prompt || '').replace(/\s+/g, ' ').trim();
+            const isCurSub = Boolean(subagent && subagent.id === s.id);
+            return h('button', {
+              key: s.id || s.name,
+              type: 'button',
+              className: `ng-wk-subbtn${isCurSub ? ' active' : ''}`,
+              title: sTask ? `${s.name}：${sTask}` : (s.name || 'subagent'),
+              onClick: () => onSelectSubagent?.(s),
+            },
+              h('div', { className: 'ng-wk-subbtn-row' },
+                h('strong', { className: 'ng-truncate' }, s.name || 'subagent'),
+                h('span', { className: 'ng-muted', style: { flex: 'none' } }, fmtSubStatus(s.status))),
+              sTask ? h('div', { className: 'ng-wk-subbtn-task ng-truncate' }, sTask) : null);
+          })
           : h('div', { className: 'ng-muted' }, '当前未派生下级子代理')),
       h('div', { className: 'ng-wk-exbox' },
         h('div', { className: 'ng-wk-exk' }, `本轮验收证据 (${evList.length})`),
@@ -1915,563 +4999,989 @@ NeigeClient.WorkerInlineStrip = function WorkerInlineStrip({
 };
 
 /**
- * 对话页顶部三档自适应像素伴随舞台（收起胶囊 32px / 伴随 186px / 全景 300px + 拖拽调高）。
+ * 君臣/老板主视角·满屏 3/4 俯视真多帧像素大平层组件。
+ * @param {object} props 组件属性：snapshot/persona/prefs/onChangePrefs/selectedKey/onSelectMain/onSelectActor/onOpenSettings/onOpenCleanup。
+ * @returns {React.ReactElement}
  */
-NeigeClient.PixelWorldDock = function PixelWorldDock({
+NeigeClient.PixelWorldStage = function PixelWorldStage({
   snapshot,
   persona,
+  secretaryBusy = false,
+  prefs,
+  onChangePrefs,
   selectedKey,
+  selectedSubKey = null,
   onSelectMain,
   onSelectActor,
+  onSelectSubagent,
   onOpenSettings,
   onOpenCleanup,
 }) {
-  const MODE_KEY = 'neige:pixelDockMode:v1';
-  const HEIGHT_KEY = 'neige:pixelDockHeight:v1';
-  const [dockMode, setDockModeState] = useState(() => {
-    try {
-      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(MODE_KEY) : null;
-      return ['mini', 'companion', 'full'].includes(saved) ? saved : 'companion';
-    } catch { return 'companion'; }
-  });
-  const [customHeight, setCustomHeight] = useState(() => {
-    try {
-      const saved = Number(typeof localStorage !== 'undefined' ? localStorage.getItem(HEIGHT_KEY) : 0);
-      return Number.isFinite(saved) && saved >= 120 && saved <= 380 ? saved : null;
-    } catch { return null; }
-  });
-  const [dragging, setDragging] = useState(false);
-
+  const [styleOpen, setStyleOpen] = useState(false);
+  const [skinOpen, setSkinOpen] = useState(false);
+  const [hoveredTip, setHoveredTip] = useState(null);
+  const [toastMsg, setToastMsg] = useState('');
+  const [zoomPct, setZoomPct] = useState(100);
   const canvasRef = useRef(null);
   const hudRef = useRef(null);
-  const viewportRef = useRef(null);
-  const animStateRef = useRef({
-    tick: 0,
-    entities: new Map(), // key -> { x, y, tx, ty, leaving, glow, lastModel, actor }
-    couriers: [],
-    particles: [],
-    sec: { x: 284, y: 26, tx: 284, ty: 26, state: 'idle' },
-    relayFlash: 0,
-  });
-
-  const derived = useMemo(() => NeigeClient.derivePixelActors(snapshot), [snapshot]);
-  const latestRef = useRef({ derived, persona, selectedKey });
-  latestRef.current = { derived, persona, selectedKey };
-
-  const setDockMode = (mode) => {
-    setDockModeState(mode);
-    setCustomHeight(null);
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(MODE_KEY, mode);
-        localStorage.removeItem(HEIGHT_KEY);
-      }
-    } catch { /* 忽略 */ }
+  const toastTimerRef = useRef(null);
+  const showLocalToast = (msg) => {
+    setToastMsg(msg);
+    clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), 2000);
   };
 
-  // 将最新真实账本演员增量同步到物理位置表（新任务从底边窄门入场、换模触发快马、消失挥手退场）。
+  // 1. 加载主角色表（4×8）+ 扩展工种变体表（4×4）+ 秘书专属全动作表（4×3，支持换装）+ 猫专属全动作表（4×3）+ 家具/瓦片。
+  //    遵循「单角色单表原则」：秘书全部 12 帧与猫全部 12 帧各自同表一次绘制，杜绝动作切换时跨表变脸。
+  const assetVer = NeigeClient.PIXEL_ASSET_VER || 'v10';
+  const basePrefix = persona === 'emperor' ? 'emperor' : 'modern';
+  const activeSkin = NeigeClient.resolveSecretarySkin
+    ? NeigeClient.resolveSecretarySkin(prefs?.secretarySkin, persona)
+    : { id: 'default', label: persona === 'emperor' ? '默认首辅' : '默认秘书', file: `${basePrefix}-secretary-full.png` };
+  const charSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${basePrefix}-chars-anim.png?v=${assetVer}`);
+  const extraCharSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${basePrefix}-chars-extra.png?v=${assetVer}`);
+  const secFullSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${activeSkin.file}?v=${assetVer}`);
+  const catFullSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${basePrefix}-cat-full.png?v=${assetVer}`);
+  const propSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${basePrefix}-props.png?v=${assetVer}`);
+  const tileSheet = NeigeClient.spriteSheetLoader.get(`/api/neige/assets/pixel/${basePrefix}-tiles.jpg?v=${assetVer}`);
+  const attention = snapshot?.secretary?.attention || null;
+
+  const derived = useMemo(() => NeigeClient.derivePixelActors(snapshot), [snapshot]);
+
+  // 2. 自由区尺寸（画布扣除对话浮窗后的真实可用宽高）与稳定席位联合计算大殿布局：
+  //    把 computeRequiredPods + buildAudienceFloorplan + allocateSeats 放在同一次计算里，
+  //    确保去红毯奏报的任务仍保留固定工位，彻底消灭动态缩表叠罗汉。
+  const [freeArea, setFreeArea] = useState({ w: 900, h: 800 });
+  const seatStateRef = useRef({ seatMap: new Map(), homePod: new Map() });
+  const layoutState = useMemo(() => {
+    const requiredPods = NeigeClient.computeRequiredPods(derived.actors, seatStateRef.current.homePod);
+    const floorPlan = NeigeClient.buildAudienceFloorplan(requiredPods, derived.maxConcurrent, freeArea.w, freeArea.h);
+    const alloc = NeigeClient.allocateSeats(
+      derived.actors,
+      floorPlan.pods.length,
+      floorPlan.reportSpots.length,
+      seatStateRef.current.seatMap,
+      seatStateRef.current.homePod,
+    );
+    seatStateRef.current = { seatMap: alloc.seatMap, homePod: alloc.homePod };
+    return { floor: floorPlan, alloc };
+  }, [derived.actors, derived.maxConcurrent, freeArea.w, freeArea.h]);
+  const { floor, alloc } = layoutState;
+
+  const simRef = useRef({
+    lastTime: 0,
+    elapsed: 0,
+    trauma: 0,
+    cam: { x: 0, y: 0, zoom: 1, tx: 0, ty: 0, tzoom: 1, initialized: false, userControlled: false },
+    drag: { active: false, moved: false, startX: 0, startY: 0, camStartX: 0, camStartY: 0 },
+    entities: new Map(),
+    sec: { x: 0, y: 0, waypoints: [], walkDist: 0, faceLeft: false, sx: 0, sy: 0, init: false, mode: 'idle', modeTimer: 0, idleTimer: 10, hop: 0, hopCooldown: 0, chatter: '', targetKey: null },
+    cat: { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, walkDist: 0, state: 'idle', stateTimer: 3.0, sleeping: false, hop: 0, faceLeft: false, sx: 0, sy: 0, init: false },
+    beams: [],
+    particles: [],
+    ambientTimer: 0,
+    hoveredPropId: null,
+    propRects: [],
+    subRects: new Map(),
+    podAnims: new Map(),
+    subAnims: new Map(),
+    seenPodCount: -1,
+    insets: { top: 0, right: 0, bottom: 0, left: 0 },
+    insetsDirty: true,
+    fitDirty: true,
+    hudMeasureDirty: true,
+    viewW: 960,
+    viewH: 640,
+  });
+
+  const latestRef = useRef({ derived, floor, persona, selectedKey, selectedSubKey, prefs, attention, secretaryBusy, charSheet, extraCharSheet, secFullSheet, catFullSheet, propSheet, tileSheet });
+  latestRef.current = { derived, floor, persona, selectedKey, selectedSubKey, prefs, attention, secretaryBusy, charSheet, extraCharSheet, secFullSheet, catFullSheet, propSheet, tileSheet };
+
+  // 3. 镜头与浮窗测量纯函数（单点在 rAF 中先测 insets 再算 fit，避免旧 insets 触发闪跳）。
+  const computeFitCamera = (f, vw, vh, ins) => {
+    const padX = 12;
+    const top = 0;
+    const bot = (ins?.bottom ?? 0) + 6;
+    const availW = Math.max(360, vw - (ins?.left ?? 0) - (ins?.right ?? 0) - padX * 2);
+    const availH = Math.max(240, vh - top - bot);
+    const hallH = Math.max(1, f.southY - f.wallTopY);
+    const fitZoom = Math.max(0.38, Math.min(1.65, Math.min(availW / f.worldW, availH / hallH)));
+    const centerScreenX = (ins?.left ?? 0) + padX + availW * 0.5;
+    const bottomScreenY = vh - bot;
+    return {
+      zoom: fitZoom,
+      x: f.worldW * 0.5 - (centerScreenX - vw * 0.5) / fitZoom,
+      y: f.southY - (bottomScreenY - vh * 0.5) / fitZoom,
+    };
+  };
+
+  const measureInsets = () => {
+    const canvas = canvasRef.current;
+    const base = { top: 0, right: 0, bottom: 0, left: 0 };
+    if (!canvas) return base;
+    const host = canvas.closest?.('.ng-stage') || canvas.parentElement;
+    const float = host?.querySelector?.('.ng-px-chat-float');
+    if (!float) return base;
+    const cr = canvas.getBoundingClientRect();
+    const fr = float.getBoundingClientRect();
+    if (fr.width < 8 || fr.height < 8) return base;
+    const overlapX = Math.min(fr.right, cr.right) - Math.max(fr.left, cr.left);
+    const overlapY = Math.min(fr.bottom, cr.bottom) - Math.max(fr.top, cr.top);
+    if (overlapX <= 0 || overlapY <= 0) return base;
+    const isBottom = float.classList.contains('dock-bottom');
+    const isSide = float.classList.contains('dock-side');
+    if (isBottom) return { ...base, bottom: Math.max(0, cr.bottom - fr.top) + 10 };
+    if (isSide) {
+      const safeRight = Math.min(Math.max(0, cr.right - fr.left), Math.round(cr.width * 0.45));
+      const safeLeft = Math.min(Math.max(0, fr.right - cr.left), Math.round(cr.width * 0.45));
+      if (fr.left - cr.left >= cr.right - fr.right) return { ...base, right: safeRight + 10 };
+      return { ...base, left: safeLeft + 10 };
+    }
+    if (fr.width / Math.max(1, cr.width) > 0.55 && fr.height / Math.max(1, cr.height) < 0.62) {
+      return { ...base, bottom: Math.max(0, cr.bottom - fr.top) + 10 };
+    }
+    return { ...base, right: Math.min(Math.max(0, cr.right - fr.left), Math.round(cr.width * 0.45)) + 10 };
+  };
+
+  const computeFreeArea = (vw, vh, ins) => {
+    const w = Math.max(360, vw - (ins?.left ?? 0) - (ins?.right ?? 0) - 24);
+    const h = Math.max(240, vh - (ins?.bottom ?? 0) - 6);
+    return { w: Math.round(w / 24) * 24, h: Math.round(h / 24) * 24 };
+  };
+
+  const clampCameraTarget = (st, f) => {
+    const z = st.cam.tzoom;
+    const ins = st.insets || { top: 0, right: 0, bottom: 0, left: 0 };
+    const padX = Math.max(90, (st.viewW * 0.25) / z);
+    const minX = -padX + st.viewW * 0.5 / z;
+    const maxX = f.worldW + padX - st.viewW * 0.5 / z;
+    const availW = Math.max(360, st.viewW - (ins.left || 0) - (ins.right || 0) - 24);
+    const centerScreenX = (ins.left || 0) + 12 + availW * 0.5;
+    const defaultCenterX = f.worldW * 0.5 - (centerScreenX - st.viewW * 0.5) / z;
+    st.cam.tx = minX <= maxX ? Math.max(minX, Math.min(maxX, st.cam.tx)) : defaultCenterX;
+
+    // 南侧硬贴底锚定（用户居下御览：缩小或拖拽时，御案底沿永不上漂、下面永不延展空地板，多余视野全部向上延展）。
+    const bot = (ins.bottom || 0) + 6;
+    const bottomScreenY = st.viewH - bot;
+    const southAnchorCamY = f.southY - (bottomScreenY - st.viewH * 0.5) / z;
+    const northAnchorCamY = f.wallTopY + (st.viewH * 0.5) / z;
+    if (northAnchorCamY <= southAnchorCamY) {
+      st.cam.ty = Math.max(northAnchorCamY, Math.min(southAnchorCamY, st.cam.ty));
+    } else {
+      st.cam.ty = southAnchorCamY;
+    }
+  };
+
+  const syncZoomPct = (z) => {
+    const pct = Math.round(z * 100);
+    if (simRef.current.lastZoomPct !== pct) {
+      simRef.current.lastZoomPct = pct;
+      setZoomPct(pct);
+    }
+  };
+
+  const resetCamera = () => {
+    const st = simRef.current;
+    st.cam.userControlled = false;
+    st.insetsDirty = true;
+    st.fitDirty = true;
+    const ins = measureInsets();
+    st.insets = ins;
+    const fa = computeFreeArea(st.viewW, st.viewH, ins);
+    if (fa.w !== st.freeW || fa.h !== st.freeH) {
+      st.freeW = fa.w;
+      st.freeH = fa.h;
+      setFreeArea(fa);
+    }
+    const fit = computeFitCamera(latestRef.current.floor, st.viewW, st.viewH, ins);
+    st.cam.tx = fit.x;
+    st.cam.ty = fit.y;
+    st.cam.tzoom = fit.zoom;
+    st.lastFitW = st.viewW;
+    st.lastFitH = st.viewH;
+    syncZoomPct(fit.zoom);
+  };
+
+  const focusActorOnCamera = (key) => {
+    const st = simRef.current;
+    const ent = key ? st.entities.get(key) : st.sec;
+    if (!ent) return;
+    const targetZoom = Math.max(st.cam.tzoom, 1.0);
+    const ins = st.insets || { top: 0, right: 0, bottom: 0, left: 0 };
+    const availW = Math.max(320, st.viewW - ins.left - ins.right);
+    const availH = Math.max(220, st.viewH - 48 - ins.bottom);
+    const centerScreenX = ins.left + availW * 0.5;
+    const centerScreenY = 48 + availH * 0.5;
+    st.cam.tx = ent.x - (centerScreenX - st.viewW * 0.5) / targetZoom;
+    st.cam.ty = ent.y - (centerScreenY - st.viewH * 0.5) / targetZoom;
+    st.cam.tzoom = targetZoom;
+    st.cam.userControlled = true;
+    clampCameraTarget(st, latestRef.current.floor);
+    syncZoomPct(targetZoom);
+  };
+
+  // 布局、浮窗方向或框体变化时仅打脏标记，交由下一帧 rAF 先量真实 insets 再统一算镜头（杜绝旧 insets 导致的缩放闪跳）。
   useEffect(() => {
-    const st = animStateRef.current;
+    const st = simRef.current;
+    st.insetsDirty = true;
+    st.fitDirty = true;
+  }, [prefs?.dock, prefs?.frame, floor.worldW, floor.wallTopY, floor.southY]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return undefined;
+    const host = canvas.closest?.('.ng-stage') || canvas.parentElement;
+    const float = host?.querySelector?.('.ng-px-chat-float') || null;
+    const mark = () => {
+      simRef.current.insetsDirty = true;
+      simRef.current.fitDirty = true;
+    };
+    const ro = new ResizeObserver(mark);
+    ro.observe(canvas);
+    if (float) ro.observe(float);
+    window.addEventListener('resize', mark);
+    return () => { ro.disconnect(); window.removeEventListener('resize', mark); };
+  }, [prefs?.dock]);
+
+  // 4. 同步账本演员到上方工位 Pod 与下方御前汇报毯。
+  useEffect(() => {
+    const st = simRef.current;
     const { actors } = derived;
     const liveKeys = new Set(actors.map((a) => a.key));
+    const isInitial = st.entities.size === 0 && st.elapsed < 0.4;
+    // 首屏自由区初测落定或窗口缩放导致列数/大殿宽度变更时，直接将已就座人物贴合新工位坐标，避免全员横穿大厅重走。
+    const layoutReshaped = (st.lastColsPerRow !== undefined && (st.lastColsPerRow !== floor.colsPerRow || st.lastWorldW !== floor.worldW))
+      || st.elapsed < 0.6;
+    st.lastColsPerRow = floor.colsPerRow;
+    st.lastWorldW = floor.worldW;
+    st.hudMeasureDirty = true;
 
-    // 1. 计算汇报区与工位区动态布局坐标（75/15/10 比例，零待办汇报区自动收窄让位）。
-    const reporters = actors.filter((a) => a.stageState !== 'working');
-    const workers = actors.filter((a) => a.stageState === 'working');
-    const hasRep = reporters.length > 0 || Boolean(snapshot?.p0Banner);
-    const repStart = 34;
-    const repEnd = hasRep ? 90 : 48;
-    const workStart = hasRep ? 94 : 52;
-    const workEnd = 190;
+    if (!st.sec.init) {
+      st.sec.x = floor.secHome.x;
+      st.sec.y = floor.secHome.y;
+      st.sec.init = true;
+    } else if (layoutReshaped) {
+      st.sec.x = floor.secHome.x;
+      st.sec.y = floor.secHome.y;
+      st.sec.waypoints = [];
+    }
+    if (!st.cat.init || layoutReshaped) {
+      st.cat.x = floor.catHome.x;
+      st.cat.y = floor.catHome.y;
+      st.cat.tx = floor.catHome.x;
+      st.cat.ty = floor.catHome.y;
+      st.cat.init = true;
+    }
 
-    const targetPos = new Map();
-    reporters.forEach((a, i) => {
-      const sp = Math.min(118, 430 / Math.max(1, reporters.length));
-      targetPos.set(a.key, {
-        tx: 260 - ((reporters.length - 1) * sp) / 2 + i * sp,
-        ty: (repStart + repEnd) / 2 + 4,
-      });
-    });
-    const cols = workers.length <= 3 ? Math.max(1, workers.length) : 3;
-    const rows = workers.length <= 3 ? 1 : 2;
-    const workH = workEnd - workStart;
-    workers.forEach((a, i) => {
-      const r = Math.floor(i / cols);
-      const cIdx = i % cols;
-      const rowCount = r === rows - 1 ? workers.length - r * cols : cols;
-      const sp = Math.min(155, 440 / Math.max(1, rowCount));
-      targetPos.set(a.key, {
-        tx: 260 - ((rowCount - 1) * sp) / 2 + cIdx * sp,
-        ty: rows === 1 ? workStart + workH * 0.54 : workStart + workH * (r === 0 ? 0.30 : 0.76),
-      });
-    });
+    const buildCorridorWaypoints = (fx, fy, tx, ty, aisleY) => {
+      if (Math.hypot(tx - fx, ty - fy) < 16) return [[tx, ty]];
+      const midY = aisleY ?? floor.laneY;
+      return [[fx, midY], [tx, midY], [tx, ty]];
+    };
 
-    // 2. 更新或新生成实体；模型变化时从底边机房/驿站派出快马/电光。
-    const isInitialMount = st.entities.size === 0 && st.tick < 10;
-    for (const a of actors) {
-      const pos = targetPos.get(a.key) || { tx: 260, ty: 128 };
+    const upsertEntity = (a, tx, ty, aisleY, podIdx, slotKind, slot) => {
       const existing = st.entities.get(a.key);
+      const isEmpPersona = persona === 'emperor';
       if (!existing) {
+        const sx = isInitial ? tx : floor.doorPos.x;
+        const sy = isInitial ? ty : floor.doorPos.y;
         st.entities.set(a.key, {
-          x: isInitialMount ? pos.tx : 42,
-          y: isInitialMount ? pos.ty : 196,
-          tx: pos.tx,
-          ty: pos.ty,
+          x: sx,
+          y: sy,
+          waypoints: isInitial ? [] : buildCorridorWaypoints(sx, sy, tx, ty, aisleY),
+          walkDist: 0,
           leaving: false,
-          glow: 0,
+          faceLeft: false,
+          glow: isInitial ? 0 : 0.9,
+          spawnFade: isInitial ? 1 : 0,
+          waitGate: isInitial ? 0 : 0.35,
+          phase: Math.random() * 6.28,
+          // 在 Worker 首次入场时锁死外观变体（sheet + row + base 兜底行），避免后续快照刷新或状态/动作切换时中途变脸。
+          lockedSprite: {
+            sheet: a.spriteSheet === 'extra' ? 'extra' : 'base',
+            row: a.spriteRow ?? a.role?.spriteIdx ?? 2,
+            fallbackBaseRow: a.fallbackBaseRow ?? a.role?.spriteIdx ?? 2,
+          },
           lastModel: a.modelLabel,
+          lastStageState: a.stageState,
           actor: a,
+          podIdx,
+          slotKind,
+          slot,
+          sx: 0,
+          sy: 0,
         });
-        if (!isInitialMount) {
-          st.sec.state = 'greet';
-          st.sec.tx = Math.max(66, pos.tx - 16);
-          st.sec.ty = Math.max(46, pos.ty - 6);
+        if (!isInitial) {
+          // 1. Worker 入场传送星尘效果
+          for (let i = 0; i < 10; i++) {
+            const ang = (Math.PI * 2 * i) / 10;
+            st.particles.push({
+              kind: 'spark',
+              x: sx + Math.cos(ang) * 16,
+              y: sy - 28,
+              vx: Math.cos(ang) * 52,
+              vy: Math.sin(ang) * 24 - 32,
+              life: 0.6, maxLife: 0.6,
+              color: isEmpPersona ? '#f2b45a' : '#4cc2ff',
+            });
+          }
+          // 2. 秘书直接前往目标工位前迎候（不再绕远路追大门），到位后伸手引导入座再交代要点
+          if (st.sec.mode !== 'attention') {
+            st.sec.mode = 'escort';
+            st.sec.modeTimer = 6.0;
+            st.sec.targetKey = a.key;
+            st.sec.chatter = isEmpPersona ? '工位已备，请大人入座' : '工位备好了，这边请';
+            const escortX = Math.min(floor.worldW - 60, tx + 66);
+            const escortY = (aisleY ?? floor.laneY) - 6;
+            const curDist = Math.hypot(st.sec.x - escortX, st.sec.y - escortY);
+            if (curDist <= 14) {
+              st.sec.waypoints = [];
+            } else if (Math.abs(st.sec.y - escortY) < 40) {
+              st.sec.waypoints = [[escortX, escortY]];
+            } else {
+              const transitY = Math.abs(st.sec.y - floor.laneY) < Math.abs(st.sec.y - escortY) ? floor.laneY : escortY;
+              st.sec.waypoints = [
+                [st.sec.x, transitY],
+                [escortX, transitY],
+                [escortX, escortY],
+              ];
+            }
+          }
+          if (slotKind === 'pod' && podIdx >= 0) {
+            st.podAnims.set(podIdx, { p: 0, burstDone: false });
+          }
         }
       } else {
         if (existing.lastModel && a.modelLabel && existing.lastModel !== a.modelLabel) {
-          st.relayFlash = 90;
-          st.couriers.push({ x: 250, y: 204, key: a.key, label: persona === 'emperor' ? '🐎 换驿顶上' : '⚡ 切流顶上' });
+          st.beams.push({ x: floor.relayX || (floor.worldW - 150), y: floor.wallBottomY + 10, key: a.key });
         }
-        existing.tx = pos.tx;
-        existing.ty = pos.ty;
+        const prevStage = existing.lastStageState || existing.actor?.stageState;
+        const enteredReport = prevStage === 'working' && a.stageState !== 'working';
+        const lastWp = existing.waypoints.length > 0 ? existing.waypoints[existing.waypoints.length - 1] : [existing.x, existing.y];
+        if (Math.hypot(lastWp[0] - tx, lastWp[1] - ty) > 12) {
+          if (layoutReshaped && existing.slotKind === slotKind && existing.slot === slot) {
+            existing.x = tx;
+            existing.y = ty;
+            existing.waypoints = [];
+          } else {
+            existing.waypoints = buildCorridorWaypoints(existing.x, existing.y, tx, ty, aisleY);
+          }
+        }
+        // 3. 当 Worker 从干活切入汇报（review/waiting_decision/error），秘书主动迎上去先沟通再引荐给用户！
+        if (enteredReport && slotKind === 'report' && st.sec.mode !== 'attention') {
+          st.sec.mode = 'meet_report';
+          st.sec.modeTimer = 2.6;
+          st.sec.targetKey = a.key;
+          st.sec.chatter = isEmpPersona ? '容臣先核对奏报详情' : '先跟我同步一下进度';
+          const sideOff = tx > floor.centerX ? -66 : 66;
+          const meetX = Math.max(60, Math.min(floor.worldW - 60, tx + sideOff));
+          const meetY = ty + 4;
+          st.sec.waypoints = [[meetX, meetY]];
+        }
         existing.leaving = false;
         existing.lastModel = a.modelLabel;
+        existing.lastStageState = a.stageState;
         existing.actor = a;
+        existing.podIdx = podIdx;
+        existing.slotKind = slotKind;
+        existing.slot = slot;
+      }
+
+      const subList = Array.isArray(a.subs) ? a.subs : [];
+      const liveSubKeys = new Set();
+      subList.forEach((sub) => {
+        const sk = `${a.key}:${sub.id}`;
+        liveSubKeys.add(sk);
+        if (!st.subAnims.has(sk)) {
+          st.subAnims.set(sk, { p: isInitial ? 1 : 0, burstDone: isInitial });
+        }
+      });
+      for (const sk of [...st.subAnims.keys()]) {
+        if (sk.startsWith(`${a.key}:`) && !liveSubKeys.has(sk)) {
+          st.subAnims.delete(sk);
+        }
+      }
+    };
+
+    if (st.seenPodCount < 0) {
+      for (const p of floor.pods) st.podAnims.set(p.idx, { p: 1, burstDone: true });
+    } else {
+      for (const p of floor.pods) {
+        if (!st.podAnims.has(p.idx)) st.podAnims.set(p.idx, { p: 0, burstDone: false });
+      }
+      for (const idx of [...st.podAnims.keys()]) {
+        if (idx >= floor.pods.length) st.podAnims.delete(idx);
       }
     }
+    st.seenPodCount = floor.pods.length;
 
-    // 3. 已结案/移除的实体走向底边窄门挥手退场并撒花。
+    alloc.assignments.forEach((as) => {
+      const a = actors[as.index];
+      if (!a) return;
+      if (as.kind === 'report') {
+        const spot = floor.reportSpots[as.slot];
+        if (spot) upsertEntity(a, spot.x, spot.y, floor.laneY, -1, 'report', as.slot);
+        return;
+      }
+      const pod = floor.pods[as.slot];
+      if (pod) upsertEntity(a, pod.x, pod.seatY, pod.aisleY, pod.idx, 'pod', as.slot);
+    });
+
     for (const [k, ent] of st.entities.entries()) {
       if (!liveKeys.has(k) && !ent.leaving) {
         ent.leaving = true;
-        ent.tx = 42;
-        ent.ty = 198;
-        for (let i = 0; i < 10; i++) {
-          const ang = (Math.PI * 2 * i) / 10;
-          st.particles.push({ x: ent.x, y: ent.y - 8, vx: Math.cos(ang) * 1.1, vy: Math.sin(ang) * 1.1 - 0.5, life: 28, color: '#eab95c' });
+        ent.waypoints = buildCorridorWaypoints(ent.x, ent.y, floor.doorPos.x, floor.doorPos.y, floor.laneY);
+        for (let i = 0; i < 14; i++) {
+          const ang = (Math.PI * 2 * i) / 14;
+          st.particles.push({ kind: 'spark', x: ent.x, y: ent.y - 42, vx: Math.cos(ang) * 95, vy: Math.sin(ang) * 95 - 45, life: 0.85, maxLife: 0.85, color: '#f2b45a' });
         }
       }
     }
-  }, [derived, snapshot?.p0Banner, persona]);
+  }, [derived, floor, alloc]);
 
-  // 仅在非收起模式运行轻量化 60fps Canvas 动画（收起时完全停绘，零 CPU 开销）。
+  // 5. 60fps 动画主循环（单点测量 insets + 拟合镜头 + 委托 renderPixelWorldFrame 绘制）。
   useEffect(() => {
-    if (dockMode === 'mini') return undefined;
     let rafId = 0;
-    const mv = (ent, spd) => {
-      const dx = ent.tx - ent.x;
-      const dy = ent.ty - ent.y;
-      const d = Math.hypot(dx, dy);
-      if (d <= spd) { ent.x = ent.tx; ent.y = ent.ty; return true; }
-      ent.x += (dx / d) * spd;
-      ent.y += (dy / d) * spd;
-      return false;
-    };
-
-    const drawPerson = (c, x, y, o, isEmp, t) => {
-      const px = (pxX, pxY, w, hh, col) => { c.fillStyle = col; c.fillRect(Math.round(pxX), Math.round(pxY), Math.round(w), Math.round(hh)); };
-      const step = o.moving ? (Math.floor(t / 6) % 2) : 0;
-      const work = o.state === 'working' ? (Math.floor(t / 10) % 2) : 0;
-      const shake = o.state === 'error' ? ((Math.floor(t / 3) % 2) * 2 - 1) : 0;
-      const rx = Math.round(x + shake);
-      const ry = Math.round(y - step);
-
-      if (o.selected) {
-        c.strokeStyle = isEmp ? '#eab95c' : '#38bdf8';
-        c.lineWidth = 1.5;
-        c.strokeRect(rx - 9, ry - 18, 18, 22);
-      }
-      if (o.glow > 0) {
-        c.fillStyle = 'rgba(86, 182, 230, 0.3)';
-        c.fillRect(rx - 11, ry - 20, 22, 24);
-      }
-      c.fillStyle = 'rgba(0,0,0,0.35)';
-      c.fillRect(rx - 5, y + 2, 10, 2.5);
-      px(rx - 3.5, ry + 1, 2.5, 2.5, '#171311');
-      px(rx + 1, ry + 1, 2.5, 2.5, '#171311');
-
-      const by = ry - 7;
-      px(rx - 4.5, by, 9, 8, o.color);
-      px(rx - 1, by + 1.5, 2, 4.5, isEmp ? '#f2c96b' : '#e2e8f0');
-      px(rx - 6.5, by + 1 + work, 2, 4.5, o.color);
-      px(rx + 4.5, by + 1 - work, 2, 4.5, o.color);
-
-      const hy = by - 8;
-      px(rx - 4.5, hy, 9, 8, '#f7d6b5');
-      if (o.state === 'error') {
-        px(rx - 2.5, hy + 3, 2, 2, '#ef5b5b');
-        px(rx + 0.8, hy + 3, 2, 2, '#ef5b5b');
-      } else {
-        px(rx - 2.5, hy + 3.5, 1.6, 1.6, '#1a1816');
-        px(rx + 1, hy + 3.5, 1.6, 1.6, '#1a1816');
-        px(rx - 3.5, hy + 5.5, 1.3, 1.3, '#f39b92');
-        px(rx + 2.2, hy + 5.5, 1.3, 1.3, '#f39b92');
-      }
-
-      if (isEmp) {
-        if (o.roleKey === 'boss') { px(rx - 5.5, hy - 3, 11, 3, '#e6b85c'); px(rx - 1.5, hy - 5, 3, 2.5, '#ef5b5b'); }
-        else if (o.roleKey === 'sec') { px(rx - 4.5, hy - 2.5, 9, 3, '#b83227'); px(rx - 8, hy - 1, 16, 1.8, '#e6b85c'); }
-        else { px(rx - 4.5, hy - 2.5, 9, 3, '#1f1b18'); px(rx - 7.5, hy - 1, 15, 1.6, '#1f1b18'); }
-      } else {
-        px(rx - 4.5, hy - 2, 9, 2.5, o.roleKey === 'design' ? '#c084fc' : o.roleKey === 'sec' ? '#60a5fa' : '#334155');
-      }
-
-      if (o.state === 'error') {
-        const sy = (t % 14) * 0.35;
-        px(rx - 2, hy - 7 - sy, 4, 3, 'rgba(239,91,91,0.9)');
-      } else if (o.state === 'waiting_decision') {
-        const b = Math.floor(t / 12) % 2;
-        px(rx - 1, hy - 10 - b, 2.5, 5, '#fbbf24');
-        px(rx - 1, hy - 4 - b, 2.5, 2, '#fbbf24');
-      }
-
-      if (o.subs > 0 && o.state === 'working') {
-        for (let si = 0; si < Math.min(2, o.subs); si++) {
-          const sx = rx + (si === 0 ? 13 : -13);
-          const sy = y - (Math.floor(t / 11 + si) % 2);
-          px(sx - 2.5, sy - 4, 5, 4.5, '#56b6e6');
-          px(sx - 2.5, sy - 8, 5, 4, '#f7d6b5');
-          px(sx - 1.5, sy - 6.5, 1, 1, '#111');
-          px(sx + 0.5, sy - 6.5, 1, 1, '#111');
-        }
-      }
-    };
-
-    const frame = () => {
+    const frame = (ts) => {
       const canvas = canvasRef.current;
+      const st = simRef.current;
+      const dt = st.lastTime ? Math.min(0.05, (ts - st.lastTime) / 1000) : 0.016;
+      st.lastTime = ts;
+      st.elapsed += dt;
+      if (st.trauma > 0) st.trauma = Math.max(0, st.trauma - 1.4 * dt);
+
       if (canvas && !document.hidden) {
-        const c = canvas.getContext('2d');
-        if (c) {
-          c.imageSmoothingEnabled = false;
-          const st = animStateRef.current;
-          st.tick += 1;
-          if (st.relayFlash > 0) st.relayFlash -= 1;
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const vw = Math.max(320, Math.round(rect.width));
+        const vh = Math.max(240, Math.round(rect.height));
+        st.viewW = vw;
+        st.viewH = vh;
+        if (canvas.width !== Math.round(vw * dpr) || canvas.height !== Math.round(vh * dpr)) {
+          canvas.width = Math.round(vw * dpr);
+          canvas.height = Math.round(vh * dpr);
+        }
 
-          const { derived: curDerived, persona: curPersona, selectedKey: curSel } = latestRef.current;
-          const isEmp = curPersona === 'emperor';
-          const px = (x, y, w, hh, col) => { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(hh)); };
+        const latest = latestRef.current;
+        const f = latest.floor;
+        st.frameNo = (st.frameNo || 0) + 1;
+        const viewChanged = vw !== st.lastFitW || vh !== st.lastFitH;
+        let insChanged = false;
+        if (st.frameNo % 12 === 1 || st.insetsDirty || st.fitDirty || viewChanged) {
+          st.insetsDirty = false;
+          const next = measureInsets();
+          const prev = st.insets;
+          insChanged = Math.abs(next.top - prev.top) + Math.abs(next.right - prev.right) + Math.abs(next.bottom - prev.bottom) + Math.abs(next.left - prev.left) > 2;
+          if (insChanged) st.insets = next;
 
-          // 物理推进：秘书迎新 / 快马顶上 / 退场销毁 / 粒子
-          if (st.sec.state === 'greet') {
-            if (mv(st.sec, 2.2)) { st.sec.state = 'return'; st.sec.tx = 284; st.sec.ty = 26; }
-          } else if (st.sec.state === 'return') {
-            if (mv(st.sec, 2.0)) st.sec.state = 'idle';
-          }
-          for (let i = st.couriers.length - 1; i >= 0; i--) {
-            const cr = st.couriers[i];
-            const ent = st.entities.get(cr.key);
-            if (!ent) { st.couriers.splice(i, 1); continue; }
-            const dx = ent.x - cr.x;
-            const dy = ent.y - cr.y;
-            const d = Math.hypot(dx, dy);
-            if (d <= 3.5) { ent.glow = 70; st.couriers.splice(i, 1); }
-            else { cr.x += (dx / d) * 3.4; cr.y += (dy / d) * 3.4; }
-          }
-          for (const [k, ent] of st.entities.entries()) {
-            if (ent.glow > 0) ent.glow -= 1;
-            const arrived = mv(ent, ent.leaving ? 2.0 : 1.6);
-            if (ent.leaving && arrived) st.entities.delete(k);
-          }
-          for (let i = st.particles.length - 1; i >= 0; i--) {
-            const p = st.particles[i];
-            p.x += p.vx; p.y += p.vy; p.vy += 0.04; p.life -= 1;
-            if (p.life <= 0) st.particles.splice(i, 1);
+          const fa = computeFreeArea(vw, vh, st.insets);
+          if (fa.w !== st.freeW || fa.h !== st.freeH) {
+            st.freeW = fa.w;
+            st.freeH = fa.h;
+            st.fitDirty = true;
+            setFreeArea(fa);
           }
 
-          // 计算动态区域
-          const liveList = [...st.entities.values()];
-          const reps = liveList.filter((e) => !e.leaving && e.actor.stageState !== 'working');
-          const hasRep = reps.length > 0;
-          const topEnd = 34;
-          const repStart = 34;
-          const repEnd = hasRep ? 90 : 48;
-          const workStart = hasRep ? 94 : 52;
-          const bottomStart = 194;
-
-          // 绘制背景与 75/15/10 空间
-          px(0, 0, 520, 220, isEmp ? '#251e18' : '#111824');
-          for (let y = topEnd; y < bottomStart; y += 16) {
-            for (let x = 0; x < 520; x += 20) {
-              px(x + ((y / 16) % 2) * 10, y, 19, 15, isEmp ? '#2b231c' : '#151e2d');
+          if (!st.cam.userControlled && (insChanged || viewChanged || st.fitDirty || !st.cam.initialized)) {
+            const fit = computeFitCamera(f, vw, vh, st.insets);
+            st.cam.tx = fit.x;
+            st.cam.ty = fit.y;
+            st.cam.tzoom = fit.zoom;
+            if (!st.cam.initialized) {
+              st.cam.x = fit.x;
+              st.cam.y = fit.y;
+              st.cam.zoom = fit.zoom;
+              st.cam.initialized = true;
             }
-          }
-          // 1. 顶部 15% 中枢窄带
-          px(0, 0, 520, topEnd, isEmp ? '#4f1b17' : '#0f1726');
-          px(0, topEnd - 2, 520, 2, isEmp ? '#d9a441' : '#38bdf8');
-          if (isEmp) {
-            for (let x = 6; x < 514; x += 14) px(x, 0, 10, 4, '#e6b85c');
-            px(208, 11, 64, 16, '#6e281d');
-            px(210, 12, 60, 3, '#e6b85c');
-          } else {
-            px(206, 11, 68, 16, '#1e293b');
-            px(228, 14, 22, 6, '#38bdf8');
-          }
-          // 2. 动态汇报区
-          if (hasRep) {
-            px(10, repStart + 2, 500, repEnd - repStart - 4, isEmp ? 'rgba(184,53,42,0.22)' : 'rgba(59,130,246,0.14)');
-            c.strokeStyle = isEmp ? 'rgba(234,185,92,0.42)' : 'rgba(56,189,248,0.42)';
-            c.lineWidth = 1;
-            c.strokeRect(10.5, repStart + 2.5, 499, repEnd - repStart - 5);
-          } else {
-            px(10, repStart + 3, 500, repEnd - repStart - 6, 'rgba(255,255,255,0.025)');
-          }
-          // 3. 主工位区桌子
-          const deskWorkers = liveList.filter((e) => !e.leaving && e.actor.stageState === 'working');
-          if (deskWorkers.length === 0) {
-            [130, 260, 390].forEach((dx) => {
-              c.strokeStyle = 'rgba(255,255,255,0.08)';
-              c.strokeRect(dx - 24.5, workStart + 32.5, 49, 18);
-            });
-          } else {
-            deskWorkers.forEach((ent) => {
-              const dx = ent.tx;
-              const dy = ent.ty - 11;
-              px(dx - 24, dy - 7, 48, 16, isEmp ? '#5a3621' : '#263244');
-              px(dx - 22, dy - 5, 44, 12, isEmp ? '#78482d' : '#334155');
-              if (!isEmp) {
-                px(dx - 9, dy - 4, 18, 8, '#0f172a');
-                px(dx - 8, dy - 3, 16, 6, ent.actor.role.color);
-                px(dx - 6, dy - 1 + (Math.floor(st.tick / 9) % 2), 9, 1.5, '#fff');
-              } else {
-                px(dx - 11, dy - 3, 13, 7, '#f5e8cc');
-                px(dx + 6, dy - 2, 5, 5, ent.actor.role.color);
-              }
-            });
-          }
-          // 4. 底边 10% 低频设施带
-          px(0, bottomStart, 520, 26, isEmp ? '#1b1511' : '#0c121c');
-          px(0, bottomStart, 520, 1, isEmp ? 'rgba(234,185,92,0.22)' : 'rgba(56,189,248,0.2)');
-          const doorActive = liveList.some((e) => e.leaving || Math.hypot(e.tx - e.x, e.ty - e.y) > 8);
-          px(28, bottomStart + 2, 26, 22, doorActive ? '#1e3a2f' : '#221c18');
-          px(30, bottomStart + 4, 22, 18, doorActive ? '#47b881' : '#3a3029');
-          if (st.relayFlash > 0) px(175, bottomStart + 2, 165, 22, 'rgba(86,182,230,0.22)');
-
-          // 5. 人物绘制
-          drawPerson(c, 236, 26, { roleKey: 'boss', color: isEmp ? '#d9a441' : '#475569', moving: false, state: 'idle' }, isEmp, st.tick);
-          drawPerson(c, st.sec.x, st.sec.y, {
-            roleKey: 'sec', color: isEmp ? '#b83227' : '#2563eb',
-            moving: st.sec.state !== 'idle', state: 'idle', selected: !curSel,
-          }, isEmp, st.tick);
-
-          liveList.sort((a, b) => a.y - b.y).forEach((ent) => {
-            const moving = Math.hypot(ent.tx - ent.x, ent.ty - ent.y) > 1.2;
-            drawPerson(c, ent.x, ent.y, {
-              roleKey: ent.actor.role.key,
-              color: ent.actor.role.color,
-              moving,
-              state: ent.leaving ? 'idle' : ent.actor.stageState,
-              selected: curSel === ent.actor.key,
-              subs: ent.actor.subCount,
-              glow: ent.glow,
-            }, isEmp, st.tick);
-          });
-
-          st.couriers.forEach((cr) => {
-            px(cr.x - 5, cr.y - 4, 10, 6, isEmp ? '#c97a3d' : '#38bdf8');
-            px(cr.x - 2, cr.y - 8, 5, 4, '#ffe082');
-          });
-          st.particles.forEach((p) => {
-            c.globalAlpha = Math.max(0, p.life / 30);
-            px(p.x, p.y, 2.5, 2.5, p.color);
-          });
-          c.globalAlpha = 1;
-
-          // 同步 DOM 名牌和气泡坐标（仅移动已有 DOM 节点，轻量不重建）
-          const hud = hudRef.current;
-          if (hud) {
-            const secEl = hud.querySelector('[data-pw="sec"]');
-            if (secEl) {
-              secEl.style.left = `${(st.sec.x / 520) * 100}%`;
-              secEl.style.top = `${((st.sec.y + 3) / 220) * 100}%`;
-            }
-            for (const a of curDerived.actors) {
-              const ent = st.entities.get(a.key);
-              if (!ent) continue;
-              const node = hud.querySelector(`[data-pw-actor="${CSS.escape(a.key)}"]`);
-              if (node) {
-                node.style.left = `${(ent.x / 520) * 100}%`;
-                node.style.top = `${((ent.y + 3) / 220) * 100}%`;
-              }
-              const bub = hud.querySelector(`[data-pw-bub="${CSS.escape(a.key)}"]`);
-              if (bub) {
-                bub.style.left = `${(ent.x / 520) * 100}%`;
-                bub.style.top = `${((ent.y - 21) / 220) * 100}%`;
-              }
-            }
+            st.fitDirty = false;
+            st.lastFitW = vw;
+            st.lastFitH = vh;
+            syncZoomPct(fit.zoom);
           }
         }
+
+        const smoothT = st.drag.active ? 1 : (1 - Math.exp(-9 * dt));
+        st.cam.x += (st.cam.tx - st.cam.x) * smoothT;
+        st.cam.y += (st.cam.ty - st.cam.y) * smoothT;
+        st.cam.zoom += (st.cam.tzoom - st.cam.zoom) * smoothT;
+
+        const shakeAmp = st.trauma * st.trauma * 7;
+        const shakeX = shakeAmp > 0.05 ? shakeAmp * Math.sin(st.elapsed * 42) : 0;
+        const shakeY = shakeAmp > 0.05 ? shakeAmp * Math.cos(st.elapsed * 53) : 0;
+
+        NeigeClient.renderPixelWorldFrame({
+          canvas,
+          hud: hudRef.current,
+          st,
+          latest,
+          dt,
+          vw,
+          vh,
+          dpr,
+          shakeX,
+          shakeY,
+        });
       }
       rafId = requestAnimationFrame(frame);
     };
     rafId = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(rafId);
-  }, [dockMode]);
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(toastTimerRef.current);
+      // 组件卸载时彻底清空手动插入的 .ng-iso-subtag 缓存节点。
+      const actorsCache = simRef.current?.hudNodes?.actors;
+      if (actorsCache) {
+        for (const pair of actorsCache.values()) {
+          if (pair?.subs) {
+            for (const n of pair.subs.values()) n.remove();
+            pair.subs.clear();
+          }
+        }
+        actorsCache.clear();
+      }
+    };
+  }, []);
 
-  // 拖拽分隔条自由调高并持久化
-  const startResize = (e) => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    e.preventDefault();
-    const startY = e.clientY;
-    const startH = vp.getBoundingClientRect().height;
-    setDragging(true);
-    let lastH = startH;
-    const onMove = (ev) => {
-      lastH = Math.round(Math.max(120, Math.min(380, startH + (ev.clientY - startY))));
-      setCustomHeight(lastH);
+  // 6. 光标中心滚轮缩放：
+  //    默认直接铺满全窗口（用户居底、北墙贴顶）；工位放得下时不允许继续往小缩成蚂蚁，
+  //    最小缩放下限动态跟随当前全殿铺满所需 fit.zoom（工位增多放不下时自动放开缩放并向上延展）。
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const st = simRef.current;
+      const curFloor = latestRef.current.floor;
+      const fit = computeFitCamera(curFloor, st.viewW, st.viewH, st.insets);
+      const minZ = fit.zoom;
+      const maxZ = Math.max(1.90, minZ * 1.6);
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      const oldZ = st.cam.tzoom;
+      const nextZ = Math.max(minZ, Math.min(maxZ, oldZ * factor));
+      if (Math.abs(nextZ - oldZ) < 0.001) return;
+      if (nextZ <= minZ + 0.005) {
+        st.cam.tx = fit.x;
+        st.cam.ty = fit.y;
+        st.cam.tzoom = minZ;
+        st.cam.userControlled = false;
+        syncZoomPct(minZ);
+        return;
+      }
+      const worldX = (mx - st.viewW * 0.5) / oldZ + st.cam.tx;
+      const worldY = (my - st.viewH * 0.5) / oldZ + st.cam.ty;
+      st.cam.tzoom = nextZ;
+      st.cam.tx = worldX - (mx - st.viewW * 0.5) / nextZ;
+      st.cam.ty = worldY - (my - st.viewH * 0.5) / nextZ;
+      st.cam.userControlled = true;
+      clampCameraTarget(st, curFloor);
+      syncZoomPct(nextZ);
     };
-    const onUp = () => {
-      setDragging(false);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      try { if (typeof localStorage !== 'undefined') localStorage.setItem(HEIGHT_KEY, String(lastH)); } catch { /* 忽略 */ }
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const handleMouseDown = (e) => {
+    if (e.button !== 0) return;
+    const st = simRef.current;
+    st.drag = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      camStartX: st.cam.tx,
+      camStartY: st.cam.ty,
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
   };
 
-  const handleCanvasClick = (e) => {
+  useEffect(() => {
+    const end = () => { simRef.current.drag.active = false; };
+    window.addEventListener('mouseup', end);
+    window.addEventListener('blur', end);
+    return () => { window.removeEventListener('mouseup', end); window.removeEventListener('blur', end); };
+  }, []);
+
+  const findSubAt = (st, mx, my) => {
+    const z = st.cam.zoom;
+    for (const list of st.subRects.values()) {
+      for (const s of list) {
+        if (Math.hypot(s.sx - mx, (s.sy - 26 * z) - my) < 30 * z) return s;
+      }
+    }
+    return null;
+  };
+
+  /**
+   * 计算不会超出画布视口左右与顶部边缘的 Tooltip 锚点位置与对齐方向。
+   * @param {number} rawX 实体在画布内的期望 X 像素坐标。
+   * @param {number} rawY 实体头顶期望 Y 像素坐标。
+   * @param {number} fallbackBelowY 当顶部空间不足时改放实体下方的 Y 像素坐标。
+   * @param {number} viewW 画布当前视口宽度（px）。
+   * @returns {{x:number,y:number,align:'left'|'center'|'right',place:'above'|'below'}} 钳制后的锚点配置。
+   */
+  const placeHoveredTip = (rawX, rawY, fallbackBelowY, viewW) => {
+    const safeW = Math.max(320, viewW || 960);
+    const edgeMargin = 180;
+    let align = 'center';
+    let x = rawX;
+    if (rawX < edgeMargin) {
+      align = 'left';
+      x = Math.max(12, rawX - 24);
+    } else if (rawX > safeW - edgeMargin) {
+      align = 'right';
+      x = Math.min(safeW - 12, rawX + 24);
+    }
+    const place = rawY < 96 ? 'below' : 'above';
+    const y = place === 'below' ? fallbackBelowY : rawY;
+    return { x, y, align, place };
+  };
+
+  const handleMouseMove = (e) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const mx = ((e.clientX - rect.left) / rect.width) * 520;
-    const my = ((e.clientY - rect.top) / rect.height) * 220;
-    const st = animStateRef.current;
-    if (Math.hypot(st.sec.x - mx, st.sec.y - my) < 22) {
-      onSelectMain?.();
+    const st = simRef.current;
+    if (st.drag.active) {
+      const dx = e.clientX - st.drag.startX;
+      const dy = e.clientY - st.drag.startY;
+      if (Math.hypot(dx, dy) > 4) {
+        st.drag.moved = true;
+        st.cam.userControlled = true;
+        st.cam.tx = st.drag.camStartX - dx / st.cam.zoom;
+        st.cam.ty = st.drag.camStartY - dy / st.cam.zoom;
+        clampCameraTarget(st, latestRef.current.floor);
+      }
       return;
     }
-    let best = null;
-    let bestD = 26;
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const subHit = findSubAt(st, mx, my);
+    if (subHit) {
+      canvas.style.cursor = 'pointer';
+      if (st.hoveredPropId !== `sub:${subHit.id}`) {
+        st.hoveredPropId = `sub:${subHit.id}`;
+        const fmtSubStatus = NeigeClient.formatSubagentStatus || ((v) => v || '运行中');
+        const fullTask = (subHit.taskText || subHit.label || subHit.prompt || '').replace(/\s+/g, ' ').trim();
+        const taskLine = fullTask.length > 120 ? `${fullTask.slice(0, 120)}…` : fullTask;
+        const canOpenChat = Boolean(subHit.sessionId && !subHit.simulated && subHit.mode !== 'external');
+        const pos = placeHoveredTip(subHit.sx, subHit.sy - 56 * st.cam.zoom, subHit.sy + 26, st.viewW || rect.width);
+        setHoveredTip({
+          kind: 'sub',
+          title: `${subHit.name} · ${fmtSubStatus(subHit.status)}（${subHit.roleName} 的下属）`,
+          task: taskLine || `隶属「${subHit.parentTitle}」`,
+          parentTitle: fullTask ? subHit.parentTitle : '',
+          hint: canOpenChat ? '点击进入对话' : (subHit.simulated ? '点击查看详情' : '外部子代理 · 无本地会话'),
+          ...pos,
+        });
+      }
+      return;
+    }
     for (const a of derived.actors) {
       const ent = st.entities.get(a.key);
       if (!ent || ent.leaving) continue;
-      const d = Math.hypot(ent.x - mx, (ent.y - 6) - my);
-      if (d < bestD) { bestD = d; best = a; }
+      if (Math.hypot(ent.sx - mx, (ent.sy - 44 * st.cam.zoom) - my) < 52 * st.cam.zoom) {
+        canvas.style.cursor = 'pointer';
+        if (st.hoveredPropId !== `actor:${a.key}`) { st.hoveredPropId = `actor:${a.key}`; setHoveredTip(null); }
+        return;
+      }
     }
-    if (best) onSelectActor?.(best);
+    const overSecOrCat = Math.hypot(st.sec.sx - mx, (st.sec.sy - 44 * st.cam.zoom) - my) < 48 * st.cam.zoom
+      || Math.hypot(st.cat.sx - mx, (st.cat.sy - 26 * st.cam.zoom) - my) < 38 * st.cam.zoom;
+    const hit = st.propRects.find((p) => mx >= p.x && mx <= p.x + p.w && my >= p.y && my <= p.y + p.h) || null;
+    canvas.style.cursor = (hit || overSecOrCat) ? 'pointer' : '';
+    const nextHoverId = hit ? hit.id : null;
+    if (nextHoverId !== st.hoveredPropId) {
+      st.hoveredPropId = nextHoverId;
+      if (hit) {
+        const pos = placeHoveredTip(hit.x + hit.w / 2, hit.y - 6, hit.y + hit.h + 10, st.viewW || rect.width);
+        setHoveredTip({ text: hit.tip, ...pos });
+      } else {
+        setHoveredTip(null);
+      }
+    }
+  };
+
+  const handleMouseUp = (e) => {
+    const st = simRef.current;
+    const wasDrag = st.drag.moved;
+    st.drag.active = false;
+    st.drag.moved = false;
+    if (wasDrag) return;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    if (Math.hypot(st.cat.sx - mx, (st.cat.sy - 26 * st.cam.zoom) - my) < 38 * st.cam.zoom) {
+      st.cat.hop = 1.0;
+      st.cat.sleeping = false;
+      st.cat.sleepTimer = 2.5;
+      for (let i = 0; i < 5; i++) {
+        st.particles.push({
+          kind: 'text', text: '♥',
+          x: st.cat.x + (Math.random() - 0.5) * 32, y: st.cat.y - 44,
+          vx: (Math.random() - 0.5) * 26, vy: -36 - Math.random() * 18,
+          life: 1.0, maxLife: 1.0, color: '#ff7b9c',
+        });
+      }
+      showLocalToast(persona === 'emperor' ? '🐱 御猫醒来蹭了蹭龙袍：喵~' : '🐱 办公室橘猫开心得冒爱心~');
+      return;
+    }
+    if (Math.hypot(st.sec.sx - mx, (st.sec.sy - 44 * st.cam.zoom) - my) < 48 * st.cam.zoom) {
+      onSelectMain?.();
+      return;
+    }
+    const subHit = findSubAt(st, mx, my);
+    if (subHit) {
+      for (let i = 0; i < 6; i++) {
+        st.particles.push({
+          kind: 'text', text: persona === 'emperor' ? '✦' : '⚡',
+          x: subHit.x + (Math.random() - 0.5) * 24, y: subHit.y - 46,
+          vx: (Math.random() - 0.5) * 20, vy: -30 - Math.random() * 14,
+          life: 0.9, maxLife: 0.9, color: persona === 'emperor' ? '#f3cc73' : '#7dd3fc',
+        });
+      }
+      if (onSelectSubagent) {
+        onSelectSubagent(subHit);
+        if (subHit.mode === 'external') {
+          showLocalToast(`${subHit.name} 为外部子代理，暂无本地可交互会话`);
+        }
+      } else {
+        const fmtSubStatus = NeigeClient.formatSubagentStatus || ((v) => v || '运行中');
+        showLocalToast(`${subHit.name}（${fmtSubStatus(subHit.status)}）· ${subHit.taskText || `隶属「${subHit.parentTitle}」`}`);
+      }
+      return;
+    }
+    for (const a of derived.actors) {
+      const ent = st.entities.get(a.key);
+      if (!ent || ent.leaving) continue;
+      if (Math.hypot(ent.sx - mx, (ent.sy - 44 * st.cam.zoom) - my) < 52 * st.cam.zoom) {
+        onSelectActor?.(a);
+        return;
+      }
+    }
+    const hit = st.propRects.find((p) => mx >= p.x && mx <= p.x + p.w && my >= p.y && my <= p.y + p.h);
+    if (hit) {
+      if (hit.id === 'relay') onOpenSettings?.();
+      else if (hit.id === 'archive') onOpenCleanup?.();
+      else if (hit.id === 'coffee') {
+        for (const ent of st.entities.values()) {
+          st.particles.push({ kind: 'text', text: persona === 'emperor' ? '🍵' : '☕', x: ent.x, y: ent.y - 68, vx: 0, vy: -24, life: 1.2, maxLife: 1.2, color: '#fff' });
+        }
+        showLocalToast(persona === 'emperor' ? '🍵 已给全殿赐御茶提神！' : '☕ 已给全员续杯冰美式！');
+      } else {
+        showLocalToast(hit.tip);
+      }
+    }
   };
 
   const L = NeigeClient.copy(persona);
   const isEmp = persona === 'emperor';
-  const { actors, laterCount, externalCount, maxConcurrent } = derived;
-  const reporters = actors.filter((a) => a.stageState !== 'working');
-  const workingCount = actors.filter((a) => a.stageState === 'working').length;
-  const hasRep = reporters.length > 0 || Boolean(snapshot?.p0Banner);
-  const workStartPct = ((hasRep ? 94 : 52) / 220) * 100;
-  const selActor = actors.find((a) => a.key === selectedKey) || actors[0] || null;
-  const selChain = selActor?.fallbackChain || [];
+  const { actors } = derived;
+  const errCount = actors.filter((a) => a.stageState === 'error').length;
+  const reportCount = actors.filter((a) => a.stageState === 'waiting_decision' || a.stageState === 'review').length;
+  const patchPrefs = (patch) => onChangePrefs?.({ ...prefs, ...patch });
+  const timePalettes = NeigeClient.TIME_PALETTES || [];
+  const tmLabel = (timePalettes[prefs.timeOfDay || 0] || timePalettes[0] || { label: '🌙 深夜暖灯' }).label;
 
-  return h('div', { className: `ng-pw-dock mode-${dockMode}${dragging ? ' dragging' : ''}` },
-    h('div', { className: 'ng-pw-bar' },
-      h('div', { className: 'ng-pw-roster' },
+  const selectSecretarySkin = (skinId) => {
+    const resolved = NeigeClient.resolveSecretarySkin
+      ? NeigeClient.resolveSecretarySkin(skinId, persona)
+      : { id: skinId, label: skinId };
+    patchPrefs({ secretarySkin: resolved.id });
+    setSkinOpen(false);
+    const st = simRef.current;
+    st.sec.hop = 0.9;
+    for (let i = 0; i < 10; i++) {
+      const ang = (Math.PI * 2 * i) / 10;
+      st.particles.push({
+        kind: 'spark',
+        x: st.sec.x + Math.cos(ang) * 18,
+        y: st.sec.y - 44,
+        vx: Math.cos(ang) * 56,
+        vy: Math.sin(ang) * 24 - 36,
+        life: 0.65, maxLife: 0.65,
+        color: resolved.id === 'whale' ? '#60a5fa' : '#f2b45a',
+      });
+    }
+    showLocalToast(`已切换秘书形象：${resolved.label}`);
+  };
+
+  return h('div', { className: 'ng-iso-world' },
+    h('canvas', {
+      ref: canvasRef,
+      className: 'ng-iso-canvas',
+      onMouseDown: handleMouseDown,
+      onMouseMove: handleMouseMove,
+      onMouseUp: handleMouseUp,
+      onMouseLeave: () => {
+        simRef.current.drag.active = false;
+        simRef.current.hoveredPropId = null;
+        if (canvasRef.current) canvasRef.current.style.cursor = '';
+        setHoveredTip(null);
+      },
+    }),
+
+    h('div', { ref: hudRef, className: 'ng-iso-hud' },
+      h('div', {
+        'data-iso': 'sec',
+        className: `ng-iso-tag${!selectedKey ? ' selected' : ''}`,
+        role: 'button',
+        tabIndex: 0,
+        title: `回到${L.secretary}主会话`,
+        onClick: () => { onSelectMain?.(); focusActorOnCamera(null); },
+        onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectMain?.(); focusActorOnCamera(null); } },
+      },
+        h('div', { className: 'ng-iso-chip' },
+          h('span', { className: 'ng-iso-dot', style: { background: isEmp ? '#d9533f' : '#3b82f6' } }),
+          h('span', { className: 'ng-iso-title' }, L.secretary))),
+      h('div', {
+        'data-iso': 'sec-bub',
+        'data-active': attention?.message ? '1' : '0',
+        className: attention
+          ? `ng-iso-bub sec-call${attention.kind === 'question' || attention.gesture === 'urgent' ? ' urgent' : ''}`
+          : 'ng-iso-bub sec-chatter',
+        title: `点击回到${L.secretary}对话`,
+        onClick: () => { onSelectMain?.(); focusActorOnCamera(null); },
+      }, attention?.message || ''),
+      actors.map((a) => {
+        const roleName = isEmp ? a.role.emp : a.role.mod;
+        const badge = a.stageState === 'error' ? '💥' : a.stageState === 'waiting_decision' ? '❗' : a.stageState === 'review' ? '✅' : '';
+        const bubCls = a.stageState === 'error' ? ' err' : a.stageState === 'waiting_decision' ? ' warn' : '';
+        const pick = () => { onSelectActor?.(a); focusActorOnCamera(a.key); };
+        return h(React.Fragment, { key: a.key },
+          h('div', {
+            'data-iso-actor': a.key,
+            className: `ng-iso-tag${selectedKey === a.key ? ' selected' : ''}`,
+            role: 'button',
+            tabIndex: 0,
+            title: `${roleName} · ${a.shortTitle}${a.subCount > 0 ? ` (+${a.subCount}子代理)` : ''}（点击切入原生会话）`,
+            onClick: pick,
+            onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } },
+          },
+            h('div', { className: 'ng-iso-chip' },
+              h('span', { className: 'ng-iso-dot', style: { background: a.role.color } }),
+              h('span', { className: 'ng-iso-role' }, roleName),
+              badge ? h('span', { className: 'ng-iso-badge', 'aria-hidden': true }, badge) : null,
+              h('span', { className: 'ng-iso-title' }, a.title),
+              a.subCount > 0 ? h('span', { className: 'ng-iso-subcnt', title: `${a.subCount} 个下属子代理` }, `+${a.subCount}`) : null)),
+          a.stepNote ? h('div', {
+            'data-iso-bub': a.key,
+            className: `ng-iso-bub${bubCls}`,
+          }, a.stepNote) : null);
+      })),
+
+    hoveredTip ? h('div', {
+      className: `ng-iso-proptip${hoveredTip.kind === 'sub' ? ' is-sub' : ''}`,
+      'data-align': hoveredTip.align || 'center',
+      'data-place': hoveredTip.place || 'above',
+      style: { left: hoveredTip.x, top: hoveredTip.y },
+    }, hoveredTip.kind === 'sub'
+      ? h(React.Fragment, null,
+        h('div', { className: 'ng-iso-tip-head' }, hoveredTip.title),
+        h('div', { className: 'ng-iso-tip-task' }, hoveredTip.task),
+        h('div', { className: 'ng-iso-tip-meta' },
+          hoveredTip.parentTitle ? h('span', { className: 'ng-truncate' }, `隶属：${hoveredTip.parentTitle}`) : null,
+          hoveredTip.hint ? h('span', { className: 'ng-iso-tip-cta' }, hoveredTip.hint) : null))
+      : hoveredTip.text) : null,
+
+    toastMsg ? h('div', { className: 'ng-iso-toast' }, toastMsg) : null,
+
+    h('div', { className: 'ng-iso-topbar' },
+      h('div', { className: 'ng-iso-pillbar' },
         h('button', {
           type: 'button',
-          className: `ng-pw-mpill${!selectedKey ? ' active' : ''}`,
-          onClick: onSelectMain,
-        },
-          h('span', { className: 'ng-pw-mdot' }),
-          `${L.secretary}主会话`),
-        actors.map((a) => {
-          const dotCls = a.stageState === 'error' ? ' err' : a.stageState !== 'working' ? ' warn' : '';
-          const roleName = isEmp ? a.role.emp : a.role.mod;
+          className: `ng-iso-pbtn${!selectedKey ? ' active' : ''}`,
+          onClick: () => { onSelectMain?.(); focusActorOnCamera(null); },
+        }, `${L.secretary}主会话`),
+        h('span', { className: 'ng-iso-stat' }, `在岗 ${actors.length}`),
+        errCount > 0 ? h('span', { className: 'ng-iso-stat err' }, `异常 ${errCount}`) : null,
+        reportCount > 0 ? h('span', { className: 'ng-iso-stat warn' }, `待你定夺 ${reportCount}`) : null),
+
+      h('div', { className: 'ng-iso-pillbar' },
+        h('button', {
+          type: 'button',
+          className: 'ng-iso-pbtn',
+          title: '默认铺满全窗口（御案贴底）；滚轮可放大细看，点此复位铺满',
+          onClick: resetCamera,
+        }, `满屏 ${zoomPct}%`),
+        h('button', {
+          type: 'button',
+          className: 'ng-iso-pbtn',
+          onClick: () => patchPrefs({ timeOfDay: ((prefs.timeOfDay || 0) + 1) % 3 }),
+        }, tmLabel),
+        h('button', {
+          type: 'button',
+          className: `ng-iso-pbtn${prefs.dock === 'bottom' ? ' active' : ''}`,
+          onClick: () => patchPrefs({ dock: 'bottom' }),
+        }, '底浮御览'),
+        h('button', {
+          type: 'button',
+          className: `ng-iso-pbtn${prefs.dock === 'side' ? ' active' : ''}`,
+          onClick: () => patchPrefs({ dock: 'side' }),
+        }, '右浮书案'),
+        h('button', {
+          type: 'button',
+          className: `ng-iso-pbtn${skinOpen ? ' active' : ''}`,
+          title: `当前秘书形象：${activeSkin.label}（点击切换）`,
+          onClick: () => { setSkinOpen((v) => !v); setStyleOpen(false); },
+        }, `换秘书 · ${activeSkin.label}`),
+        h('button', {
+          type: 'button',
+          className: `ng-iso-pbtn${styleOpen ? ' active' : ''}`,
+          onClick: () => { setStyleOpen((v) => !v); setSkinOpen(false); },
+        }, '调主题'))),
+
+    skinOpen ? h('div', { className: 'ng-iso-skin-pop' },
+      h('div', { className: 'ng-px-theme-row', style: { justifyContent: 'space-between' } },
+        h('span', { className: 'ng-px-lbl' }, '选择秘书形象'),
+        h('button', { type: 'button', className: 'ng-link', onClick: () => setSkinOpen(false) }, '✕')),
+      h('div', { className: 'ng-iso-skin-grid' },
+        (NeigeClient.SECRETARY_SKINS || []).map((sk) => {
+          const info = NeigeClient.resolveSecretarySkin(sk.id, persona);
+          const isCur = activeSkin.id === sk.id;
           return h('button', {
-            key: a.key,
+            key: sk.id,
             type: 'button',
-            className: `ng-pw-mpill${selectedKey === a.key ? ' active' : ''}`,
-            title: `${roleName} · ${a.title}`,
-            onClick: () => onSelectActor?.(a),
+            className: `ng-iso-skin-card${isCur ? ' active' : ''}`,
+            title: info.desc,
+            onClick: () => selectSecretarySkin(sk.id),
           },
-            h('span', { className: `ng-pw-mdot${dotCls}` }),
-            `${roleName}·${a.title.slice(0, 7)}`);
-        })),
-      h('div', { className: 'ng-pw-bar-right' },
-        h('div', { className: 'ng-pw-seg', role: 'group', 'aria-label': '像素世界显示模式' },
-          [['mini', '收起'], ['companion', '伴随'], ['full', '全景']].map(([m, lbl]) =>
-            h('button', {
-              key: m,
-              type: 'button',
-              className: dockMode === m ? 'active' : '',
-              onClick: () => setDockMode(m),
-            }, lbl)))),
-    ),
-
-    dockMode !== 'mini' ? h('div', {
-      ref: viewportRef,
-      className: 'ng-pw-viewport',
-      style: customHeight ? { height: customHeight } : undefined,
-    },
-      h('canvas', {
-        ref: canvasRef,
-        className: 'ng-pw-canvas',
-        width: 520,
-        height: 220,
-        onClick: handleCanvasClick,
-      }),
-      h('div', { ref: hudRef, className: 'ng-pw-hud' },
-        h('div', { className: 'ng-pw-plaque', style: { left: `${(110 / 520) * 100}%`, top: `${(17 / 220) * 100}%` } }, isEmp ? '御 书 房' : '总 经 办'),
-        h('div', {
-          className: `ng-pw-zone${hasRep ? ' alert' : ''}`,
-          style: { left: 10, top: `${(36 / 220) * 100}%` },
-        }, `${isEmp ? '殿前奏报区' : '汇报台'}${reporters.length > 0 ? ` (${reporters.length}人)` : ' · 空闲让位'}`),
-        h('div', {
-          className: 'ng-pw-zone',
-          style: { left: 10, top: `${workStartPct}%` },
-        }, `${isEmp ? '六部办差堂' : '并发工位'} (${workingCount}/${maxConcurrent})`),
-
-        h('div', { className: 'ng-pw-actor', style: { left: `${(236 / 520) * 100}%`, top: `${(29 / 220) * 100}%`, pointerEvents: 'none' } },
-          h('div', { className: 'ng-pw-name' }, isEmp ? '陛下' : '老板')),
-        h('div', {
-          'data-pw': 'sec',
-          className: `ng-pw-actor${!selectedKey ? ' selected' : ''}`,
-          style: { left: `${(284 / 520) * 100}%`, top: `${(29 / 220) * 100}%` },
-          onClick: onSelectMain,
-        }, h('div', { className: 'ng-pw-name' }, L.secretary)),
-
-        actors.map((a) => {
-          const roleName = isEmp ? a.role.emp : a.role.mod;
-          const badge = a.stageState === 'error' ? ' 💥' : a.stageState === 'waiting_decision' ? ' ❗' : a.stageState === 'review' ? ' ✅' : '';
-          const bubTone = a.stageState === 'error' ? ' err' : a.stageState === 'waiting_decision' ? ' warn' : '';
-          return h(React.Fragment, { key: a.key },
             h('div', {
-              'data-pw-actor': a.key,
-              className: `ng-pw-actor${selectedKey === a.key ? ' selected' : ''}`,
-              title: `${roleName} · ${a.title}（点击原地打开原生会话）`,
-              style: { left: '50%', top: '58%' },
-              onClick: () => onSelectActor?.(a),
-            },
-              h('div', { className: 'ng-pw-role', style: { background: a.role.color } }, `${roleName}${badge}`),
-              h('div', { className: 'ng-pw-name' }, a.shortTitle)),
-            a.stepNote ? h('div', {
-              'data-pw-bub': a.key,
-              className: `ng-pw-bub${bubTone}`,
-              style: { left: '50%', top: '46%' },
-            }, a.stepNote) : null);
-        }),
+              className: 'ng-iso-skin-thumb',
+              style: { backgroundImage: `url(/api/neige/assets/pixel/${info.file}?v=${assetVer})` },
+            }),
+            h('span', { className: 'ng-iso-skin-name' }, info.label));
+        }))) : null,
 
-        h('div', { className: 'ng-pw-bottom' },
-          h('div', { className: 'ng-pw-fac-group' },
-            h('span', { className: 'ng-pw-fac', title: '派新活进门入座，结案挥手出门退场' }, `🚪 ${isEmp ? '宫门' : '电梯门'}`),
-            h('button', {
-              type: 'button',
-              className: 'ng-pw-fac',
-              title: '点击管理模型策略与多中转顺位链',
-              onClick: onOpenSettings,
-            },
-              `⚡ ${isEmp ? '驿站' : '机房'}`,
-              selChain.length > 0
-                ? selChain.slice(0, 3).map((r, i) => h('span', { key: `${r.provider}/${i}`, className: `ng-pw-rdot${i === 0 ? ' on' : ''}` }, `#${i + 1}`))
-                : h('span', { className: 'ng-pw-rdot' }, '策略'))),
-          h('div', { className: 'ng-pw-fac-group' },
-            h('span', { className: `ng-pw-fac${laterCount > 0 ? ' lit' : ''}` }, `⏳ ${L.laterTitle} ${laterCount}`),
-            h('span', { className: `ng-pw-fac${externalCount > 0 ? ' lit' : ''}` }, `📬 外联 ${externalCount}`),
-            h('button', { type: 'button', className: 'ng-pw-fac', onClick: onOpenCleanup }, `🗄️ ${L.cleanupTitle}`))))) : null,
-
-    dockMode !== 'mini' ? h('div', {
-      className: 'ng-pw-resizer',
-      title: '上下拖动自由调节像素舞台高度',
-      onMouseDown: startResize,
-    }) : null);
+    styleOpen ? h('div', { className: 'ng-iso-theme-pop' },
+      h('div', { className: 'ng-px-theme-row' },
+        h('span', { className: 'ng-px-lbl' }, '对话皮肤'),
+        NeigeClient.PIXEL_THEME_PRESETS.map((p) =>
+          h('button', {
+            key: p.id,
+            type: 'button',
+            className: `ng-iso-pbtn${prefs.theme === p.id ? ' active' : ''}`,
+            title: p.desc,
+            onClick: () => patchPrefs({ theme: p.id, customBg: '', customAccent: '' }),
+          }, p.label))),
+      h('div', { className: 'ng-px-theme-row' },
+        h('span', { className: 'ng-px-lbl' }, '框体'),
+        h('button', { type: 'button', className: `ng-iso-pbtn${prefs.frame === 'modern' ? ' active' : ''}`, onClick: () => patchPrefs({ frame: 'modern' }) }, '柔和玻璃'),
+        h('button', { type: 'button', className: `ng-iso-pbtn${prefs.frame === 'pixel' ? ' active' : ''}`, onClick: () => patchPrefs({ frame: 'pixel' }) }, '像素硬边'),
+        h('label', { className: 'ng-px-color-pick' },
+          '底色',
+          h('input', { type: 'color', value: prefs.customBg || (isEmp ? '#17120f' : '#0f1623'), onChange: (e) => patchPrefs({ customBg: e.target.value }) })),
+        h('label', { className: 'ng-px-color-pick' },
+          '强调',
+          h('input', { type: 'color', value: prefs.customAccent || (isEmp ? '#d9533f' : '#3b82f6'), onChange: (e) => patchPrefs({ customAccent: e.target.value }) })),
+        (prefs.customBg || prefs.customAccent)
+          ? h('button', { type: 'button', className: 'ng-link', onClick: () => patchPrefs({ customBg: '', customAccent: '' }) }, '还原')
+          : null)) : null);
 };
 
     /* ===== src/client/views.js ===== */
@@ -2760,6 +6270,9 @@ NeigeClient.FleetView = function FleetView({ ctx, onSwitchToChat }) {
                           h('span', { className: 'ng-node-code', style: { background: sa.color || '#47b881' } }, sa.code || `A${idx + 1}`),
                           h('strong', { className: 'ng-truncate' }, sa.name || 'subagent'),
                           h('span', { className: `ng-tag ${NG_RUN_CLS[sa.status] || ''}` }, NG_RUN_STATUS[sa.status] || sa.status || '—')),
+                        sa.label && sa.label !== sa.name
+                          ? h('div', { className: 'ng-muted ng-truncate', style: { fontSize: 11 }, title: sa.label }, sa.label)
+                          : null,
                         h('div', { className: 'ng-muted ng-mono ng-truncate' }, sa.model || '—'),
                         h('div', { className: 'ng-node-metrics' },
                           h('span', null, ngFormatTokens(sa.tokens) || '—'),
@@ -2770,8 +6283,16 @@ NeigeClient.FleetView = function FleetView({ ctx, onSwitchToChat }) {
                       h('div', { className: 'ng-grow' },
                         h('strong', null, activeSub ? `${activeSub.code || 'SUB'} · ${activeSub.name}` : parent.title),
                         h('div', { className: 'ng-muted ng-mono' }, `${activeSub ? (activeSub.model || '—') : ngModelLabel(head.observed || head.bound || head.requested)}${ngFormatTokens(inspected.tokens) ? ` · ${ngFormatTokens(inspected.tokens)}` : ''}`)),
-                      !head.simulated && (activeSub?.sessionId || head.sessionId)
-                        ? h('button', { className: 'ng-btn sm', onClick: () => H.openNativeSession(ctx, activeSub?.sessionId || head.sessionId) }, '进会话 ↗')
+                      !head.simulated && (activeSub ? (NeigeClient.buildSubagentSessionTarget?.(activeSub, head) || activeSub.sessionId) : head.sessionId)
+                        ? h('button', {
+                          className: 'ng-btn sm',
+                          onClick: () => H.openNativeSession(
+                            ctx,
+                            activeSub
+                              ? (NeigeClient.buildSubagentSessionTarget?.(activeSub, head) || activeSub.sessionId)
+                              : head.sessionId,
+                          ),
+                        }, '进会话 ↗')
                         : null),
                     h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '任务指令'), h('div', { className: 'ng-dc' }, inspected.prompt || '—')),
                     h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '最新回执'), h('div', { className: `ng-dc${inspected.status === 'error' ? ' ng-err-text' : ''}` }, inspected.reply || inspected.errorDetail || '等待回执…'))))
@@ -2873,16 +6394,41 @@ NeigeClient.ProjectsView = function ProjectsView({ ctx, onSwitchToChat }) {
       h('div', { className: 'ng-grow' },
         h('div', { className: 'ng-row', style: { gap: 6 } },
           h('strong', { style: { fontSize: 13 } }, t.title),
-          h('span', { className: `ng-tag ${cls}` }, NG_TASK_STATUS[t.status] || t.status),
-          (t.tags || []).map((tag) => h('span', { key: tag, className: 'ng-proj-chip' }, `#${tag}`))),
+          h('span', { className: `ng-tag ${cls}` }, NG_TASK_STATUS[t.status] || t.status)),
+        h('div', { style: { marginTop: 4 } },
+          h(NeigeClient.QuickTagBar, {
+            tags: t.tags || [],
+            allTags,
+            disabled: busy,
+            onChange: (nextTags) => void act('task.update', { taskId: t.id, tags: nextTags }).catch(() => {}),
+          })),
         t.desc ? h('div', { className: 'ng-biz-desc', title: t.desc }, t.desc) : null,
         (t.dueDate || t.followUpAt || t.worktreeBranch || t.cwd) ? h('div', { className: 'ng-muted', style: { marginTop: 4, fontSize: 11 } },
           [t.cwd ? `目录 ${t.cwd}` : '', t.dueDate ? `截止 ${t.dueDate}` : '', t.followUpAt ? `回访 ${String(t.followUpAt).slice(0, 16).replace('T', ' ')}` : '', t.worktreeBranch ? `分支 ${t.worktreeBranch}` : ''].filter(Boolean).join(' · ')) : null),
       h('div', { className: 'ng-row', style: { flex: 'none', marginTop: 1 } },
         h('button', { className: 'ng-link', onClick: () => openEditor({ kind: 'task', id: t.id }) }, '编辑'),
-        t.status === 'todo' ? h('button', { className: 'ng-btn sm', disabled: busy, onClick: () => void act('task.dispatch', { taskId: t.id }).catch(() => {}) }, L.dispatch) : null,
+        t.status === 'todo' ? h(React.Fragment, null,
+          h('button', {
+            className: 'ng-btn primary sm',
+            disabled: busy,
+            onClick: () => {
+              void act('secretary.takeover', {
+                kind: 'task',
+                taskId: t.id,
+                mode: 'discuss_todo',
+                reason: '用户从项目页点选该待开工任务，请先简述范围、目录/分支与模型建议并请用户确认后再派发',
+              }).catch(() => {});
+              onSwitchToChat?.();
+            },
+          }, L.discussTodo),
+          h('button', {
+            className: 'ng-link',
+            disabled: busy,
+            title: '跳过秘书确认，直接派发给 Worker',
+            onClick: () => void act('task.dispatch', { taskId: t.id }).catch(() => {}),
+          }, L.directDispatch)) : null,
         t.status === 'running' && run?.sessionId && !run.simulated ? h('button', { className: 'ng-btn sm', onClick: () => H.openNativeSession(ctx, run.sessionId) }, '进会话 ↗') : null,
-        !['done', 'cancelled', 'running'].includes(t.status) ? h('button', { className: `ng-btn sm${inStack ? '' : ' primary'}`, disabled: busy, onClick: () => { void act('stack.pushTop', { kind: 'task', id: t.id }).catch(() => {}); onSwitchToChat?.(); } }, L.pushTop) : null));
+        !['done', 'cancelled', 'running', 'todo'].includes(t.status) ? h('button', { className: `ng-btn sm${inStack ? '' : ' primary'}`, disabled: busy, onClick: () => { void act('stack.pushTop', { kind: 'task', id: t.id }).catch(() => {}); onSwitchToChat?.(); } }, L.pushTop) : null));
   };
 
   if (allProjects.length === 0 && directTasksAll.length === 0) {
@@ -3004,7 +6550,14 @@ NeigeClient.ProjectsView = function ProjectsView({ ctx, onSwitchToChat }) {
               h('div', { className: 'ng-row', style: { gap: 6 } },
                 h('strong', null, `[需求] ${req.title}`),
                 h('span', { className: `ng-tag ${req.status === 'accepted' ? 'ok' : req.status === 'shaping' ? 'warn' : 'run'}` }, NG_REQ_STATUS[req.status] || req.status)),
-              h('div', { className: 'ng-muted', style: { marginTop: 2 } }, `${req.outcome || ''}${req.dueDate ? ` · 截止 ${req.dueDate}` : ''}`)),
+              h('div', { style: { marginTop: 5 } },
+                h(NeigeClient.QuickTagBar, {
+                  tags: req.tags || [],
+                  allTags,
+                  disabled: busy,
+                  onChange: (nextTags) => void act('requirement.update', { requirementId: req.id, tags: nextTags }).catch(() => {}),
+                })),
+              h('div', { className: 'ng-muted', style: { marginTop: 4 } }, `${req.outcome || ''}${req.dueDate ? ` · 截止 ${req.dueDate}` : ''}`)),
             h('div', { className: 'ng-row' },
               h('button', { className: 'ng-link', onClick: () => openEditor({ kind: 'requirement', id: req.id }) }, '编辑'),
               h('button', { className: 'ng-link', onClick: () => openEditor({ kind: 'task', projectId: sel.id, requirementId: req.id }) }, '＋ 子任务'),
@@ -3139,19 +6692,34 @@ NeigeClient.SecretaryConversation = function SecretaryConversation({ renderFacto
  */
 NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot, ctx }) {
   const {
-    snapshot, secretarySessionId, secretaryLoading, secretaryError,
-    act, refresh, ensureSecretary, clearCachedSecretary, openCleanup, openSettings,
+    snapshot, secretarySessionId, secretarySessionRef, secretaryBusy, secretaryLoading, secretaryError,
+    previewTabs, previewOpen, togglePreviewDock, closePreviewDock,
+    act, refresh, ensureSecretary, openCleanup, openSettings,
   } = NeigeClient.useNeige();
   const [view, setView] = useState('chat');
-  const [sessionRef, setSessionRef] = useState(null);
   const [selectedActorKey, setSelectedActorKey] = useState(null);
+  const [selectedSubId, setSelectedSubId] = useState(null);
   const [workerSessionRef, setWorkerSessionRef] = useState(null);
+  const [pixelPrefs, setPixelPrefs] = useState(() => NeigeClient.loadPixelPrefs());
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try { return typeof localStorage !== 'undefined' && localStorage.getItem('neige:railCollapsed:v1') === '1'; } catch { return false; }
   });
-  const retainHealRef = React.useRef('');
+
+  const updatePixelPrefs = (next) => {
+    setPixelPrefs(next);
+    NeigeClient.savePixelPrefs(next);
+  };
 
   const toggleRail = () => {
+    // 若右侧预览栏正打开，点待办栈按钮时自动收起预览并展开待办栈，避免双右栏挤压对话区。
+    if (previewOpen && (previewTabs || []).length > 0) {
+      closePreviewDock();
+      if (railCollapsed) {
+        setRailCollapsed(false);
+        try { if (typeof localStorage !== 'undefined') localStorage.setItem('neige:railCollapsed:v1', '0'); } catch { /* 忽略 */ }
+      }
+      return;
+    }
     setRailCollapsed((prev) => {
       const next = !prev;
       try { if (typeof localStorage !== 'undefined') localStorage.setItem('neige:railCollapsed:v1', next ? '1' : '0'); } catch { /* 忽略 */ }
@@ -3169,64 +6737,61 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
   const L = NeigeClient.copy(persona);
   const sessions = ctx?.sessions || ctx?.get?.('sessions');
 
-  // 1. 进入主面板时自动 ensure 专属秘书会话。
+  // 1. 进入主面板时若尚无秘书会话 ID，自动 ensure 专属秘书会话；
+  //    实际 sessions.retain 生命周期由 NeigeClient.store 在插件级常驻保活，切出再切进零重载秒开。
   useEffect(() => {
     if (!secretarySessionId && !secretaryLoading && !secretaryError) {
       void ensureSecretary(false).catch(() => {});
     }
   }, [secretarySessionId, secretaryLoading, secretaryError]);
 
-  // 2. 通过 DSH 原生 sessions.retain 绑定该会话引用；缓存旧 sessionId 失效时自动清缓存并重连一次。
-  useEffect(() => {
-    if (!secretarySessionId || !sessions || typeof sessions.retain !== 'function') {
-      setSessionRef(null);
-      return;
-    }
-    const ac = new AbortController();
-    let ref = null;
-    const healStaleSession = () => {
-      if (retainHealRef.current === secretarySessionId) return;
-      retainHealRef.current = secretarySessionId;
-      clearCachedSecretary();
-      void ensureSecretary(false).catch(() => {});
-    };
-    try {
-      ref = sessions.retain(secretarySessionId, { source: 'neigeWorkbench', signal: ac.signal });
-      setSessionRef(ref);
-      if (ref && typeof ref.ready?.catch === 'function') {
-        ref.ready.catch(() => { if (!ac.signal.aborted) healStaleSession(); });
-      }
-    } catch {
-      setSessionRef(null);
-      healStaleSession();
-    }
-    return () => {
-      ac.abort();
-      try { ref?.release?.(); } catch { /* 忽略释放异常 */ }
-    };
-  }, [secretarySessionId, sessions]);
+  const sessionRef = secretarySessionRef;
 
-  // 2.1 方案 A：根据点击选中的像素小人，按需 retain 其真实 Worker 原生会话引用，切回主秘书时自动释放。
+  // 2.1 方案 A：根据点击选中的像素 Worker 或其下级子代理，按需 retain 真实原生会话（子代理走 SubagentAddress），切回主秘书时自动释放。
   const pixelActors = useMemo(() => NeigeClient.derivePixelActors(snapshot).actors, [snapshot]);
   const selectedActor = useMemo(
     () => (selectedActorKey ? pixelActors.find((a) => a.key === selectedActorKey) || null : null),
     [selectedActorKey, pixelActors],
   );
-  const workerSid = selectedActor && !selectedActor.simulated ? selectedActor.sessionId : null;
+  const selectedSub = useMemo(() => {
+    if (!selectedActor || !selectedSubId) return null;
+    const pool = selectedActor.allSubs || selectedActor.subs || [];
+    return pool.find((s) => s.id === selectedSubId) || null;
+  }, [selectedActor, selectedSubId]);
+  const selectedSubKey = selectedActor && selectedSub ? `${selectedActor.key}:${selectedSub.id}` : null;
+  const activeSessionTarget = useMemo(() => {
+    if (selectedSub) {
+      return NeigeClient.buildSubagentSessionTarget
+        ? NeigeClient.buildSubagentSessionTarget(selectedSub, selectedActor?.run)
+        : null;
+    }
+    return selectedActor && !selectedActor.simulated ? selectedActor.sessionId : null;
+  }, [selectedActor, selectedSub]);
+  const workerSid = typeof activeSessionTarget === 'string'
+    ? activeSessionTarget
+    : (activeSessionTarget?.childSessionId || null);
+  const activeSessionKey = typeof activeSessionTarget === 'string'
+    ? `wk:${activeSessionTarget}`
+    : (activeSessionTarget ? `sub:${activeSessionTarget.parentSessionId}:${activeSessionTarget.childSessionId}:${activeSessionTarget.mode}` : null);
 
   useEffect(() => {
-    if (selectedActorKey && !selectedActor) setSelectedActorKey(null);
-  }, [selectedActorKey, selectedActor]);
+    if (selectedActorKey && !selectedActor) {
+      setSelectedActorKey(null);
+      setSelectedSubId(null);
+    } else if (selectedSubId && selectedActor && !selectedSub) {
+      setSelectedSubId(null);
+    }
+  }, [selectedActorKey, selectedActor, selectedSubId, selectedSub]);
 
   useEffect(() => {
-    if (!workerSid || !sessions || typeof sessions.retain !== 'function') {
+    if (!activeSessionKey || !activeSessionTarget || !sessions || typeof sessions.retain !== 'function') {
       setWorkerSessionRef(null);
       return;
     }
     const ac = new AbortController();
     let ref = null;
     try {
-      ref = sessions.retain(workerSid, { source: 'neigeWorkerInspect', signal: ac.signal });
+      ref = sessions.retain(activeSessionTarget, { source: 'neigeWorkerInspect', signal: ac.signal });
       setWorkerSessionRef(ref);
     } catch {
       setWorkerSessionRef(null);
@@ -3235,23 +6800,61 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
       ac.abort();
       try { ref?.release?.(); } catch { /* 忽略释放异常 */ }
     };
-  }, [workerSid, sessions]);
+  }, [activeSessionKey, sessions]);
 
-  // 2.2 Esc 快捷键从 Worker 原地会话一键返回主秘书会话（不干扰弹窗）。
+  // 2.2 Esc 快捷键分层返回：正在查看子代理时先退回上级 Worker，在 Worker 时退回主秘书会话（不干扰弹窗）。
   useEffect(() => {
     if (!selectedActorKey) return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape' && !NeigeClient.store.getState()?.modalState) {
-        setSelectedActorKey(null);
+        if (selectedSubId) setSelectedSubId(null);
+        else setSelectedActorKey(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedActorKey]);
+  }, [selectedActorKey, selectedSubId]);
 
   const m = snapshot?.metrics || {};
   const fleetBadge = m.errorCount > 0 ? `异常 ${m.errorCount}` : (m.runningCount > 0 ? String(m.runningCount) : null);
   const timeBadge = (m.overdueCount || 0) + (m.followUpCount || 0);
+  const secAttention = snapshot?.secretary?.attention || null;
+  const pixelEnabled = snapshot?.settings?.pixelWorld !== false;
+  const isPixelView = view === 'pixel' && pixelEnabled;
+  const isChatOrPixel = view === 'chat' || isPixelView;
+  const activeWorkerInPixel = isPixelView ? selectedActor : null;
+  const { themeId: pixelChatThemeId, customVars: pixelChatVars } = isPixelView
+    ? NeigeClient.resolvePixelChatTheme(pixelPrefs, persona)
+    : { themeId: 'host', customVars: {} };
+
+  useEffect(() => {
+    if (view === 'pixel' && !pixelEnabled) setView('chat');
+  }, [view, pixelEnabled]);
+
+  // 秘书有待定夺/反问提醒时同步浏览器标签页前缀，消警自动恢复。
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const base = document.title.replace(/^\[(?:待定夺|待圣裁|有事商量|有事启奏)\]\s*/, '');
+    if (secAttention) {
+      const prefix = secAttention.kind === 'question' ? L.attentionQuestion : L.attentionPing;
+      document.title = `[${prefix}] ${base}`;
+    } else if (document.title !== base) {
+      document.title = base;
+    }
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.title = document.title.replace(/^\[(?:待定夺|待圣裁|有事商量|有事启奏)\]\s*/, '');
+      }
+    };
+  }, [secAttention?.id, secAttention?.kind, L.attentionQuestion, L.attentionPing]);
+
+  const stageClass = isPixelView ? 'ng-stage is-pixel-immersive' : 'ng-stage';
+  const showAttentionBanner = Boolean(secAttention) && (view !== 'chat' && !(isPixelView && !activeWorkerInPixel));
+  const jumpToSecretary = () => {
+    setSelectedSubId(null);
+    setSelectedActorKey(null);
+    if (view !== 'chat' && !isPixelView) setView('chat');
+  };
 
   return h('div', { className: 'ng-root ng-shell', 'data-ng-persona': persona },
     h('header', { className: 'ng-topbar' },
@@ -3259,7 +6862,15 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
         h(NeigeClient.SealIcon, { persona, size: 20 }),
         h('span', { className: 'ng-brand-name' }, L.office)),
       h('nav', { className: 'ng-tabs', 'aria-label': '工作台视图' },
-        h('button', { className: `ng-tab${view === 'chat' ? ' active' : ''}`, onClick: () => switchView('chat') }, L.tabChat),
+        h('button', { className: `ng-tab${view === 'chat' ? ' active' : ''}`, onClick: () => switchView('chat') },
+          L.tabChat,
+          secAttention ? h('span', {
+            className: `ng-tab-cnt ng-attn-pulse${secAttention.kind === 'question' || secAttention.gesture === 'urgent' ? ' err' : ' warn'}`,
+            title: secAttention.message,
+          }, secAttention.kind === 'question' ? L.attentionQuestion : L.attentionPing) : null),
+        pixelEnabled ? h('button', { className: `ng-tab${isPixelView ? ' active' : ''}`, onClick: () => switchView('pixel') },
+          L.tabPixel,
+          pixelActors.length > 0 ? h('span', { className: `ng-tab-cnt${m.errorCount > 0 ? ' err' : ''}` }, pixelActors.length) : null) : null,
         h('button', { className: `ng-tab${view === 'fleet' ? ' active' : ''}`, onClick: () => switchView('fleet') },
           L.tabFleet,
           fleetBadge ? h('span', { className: `ng-tab-cnt${m.errorCount > 0 ? ' err' : ''}` }, fleetBadge) : null),
@@ -3271,69 +6882,118 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
           timeBadge > 0 ? h('span', { className: 'ng-tab-cnt' }, timeBadge) : null)),
       h('div', { className: 'ng-top-right' },
         h('span', { className: 'ng-summary' }, `${L.summaryPending} ${m.stackCount || 0} · ${L.summaryRunning} ${m.runningCount || 0}${m.errorCount > 0 ? ` · 异常 ${m.errorCount}` : ''}`),
+        (previewTabs || []).length > 0 ? h('button', {
+          className: `ng-btn sm${previewOpen ? ' primary' : ' ghost'}`,
+          title: previewOpen ? '收起右侧预览栏' : '展开右侧预览栏',
+          onClick: togglePreviewDock,
+        }, `预览 ${previewTabs.length}`) : null,
         h('button', {
           className: 'ng-icon-btn',
-          title: railCollapsed ? `展开${L.railTitle}` : `收起${L.railTitle}`,
-          'aria-label': railCollapsed ? `展开${L.railTitle}` : `收起${L.railTitle}`,
+          title: (railCollapsed || (previewOpen && (previewTabs || []).length > 0)) ? `展开${L.railTitle}` : `收起${L.railTitle}`,
+          'aria-label': (railCollapsed || (previewOpen && (previewTabs || []).length > 0)) ? `展开${L.railTitle}` : `收起${L.railTitle}`,
           onClick: toggleRail,
-        }, railCollapsed ? '⇤' : '⇥'),
+        }, (railCollapsed || (previewOpen && (previewTabs || []).length > 0)) ? '⇤' : '⇥'),
         h('button', { className: 'ng-icon-btn', title: L.cleanupTitle, 'aria-label': L.cleanupTitle, onClick: () => openCleanup({ scope: 'all' }) },
           h(NeigeClient.ArchiveIcon, { size: 15 })),
         h('button', { className: 'ng-icon-btn', title: L.settingsTitle, 'aria-label': L.settingsTitle, onClick: () => openSettings() },
           h(NeigeClient.SettingsIcon, { persona, size: 15 })))),
 
     h(NeigeClient.P0Banner, { snapshot, act }),
+    h(NeigeClient.AttentionBanner, { snapshot, act, visible: showAttentionBanner, onGoChat: jumpToSecretary }),
 
-    h('div', { className: `ng-body-grid${railCollapsed ? ' rail-collapsed' : ''}` },
-      h('section', { className: 'ng-stage' },
-        view === 'chat' && snapshot?.settings?.pixelWorld !== false
-          ? h(NeigeClient.PixelWorldDock, {
-            snapshot,
-            persona,
-            selectedKey: selectedActorKey,
-            onSelectMain: () => setSelectedActorKey(null),
-            onSelectActor: (actor) => setSelectedActorKey(actor.key),
-            onOpenSettings: () => openSettings(),
-            onOpenCleanup: () => openCleanup({ scope: 'all' }),
-          })
-          : null,
+    h('div', { className: 'ng-body-grid' },
+      h('section', { className: stageClass },
+        // 独立「像素厅 / 像素殿」专页：整块主区铺满 2.5D 等距活世界，没有任何生硬分屏割裂线！
+        isPixelView ? h(NeigeClient.PixelWorldStage, {
+          snapshot,
+          persona,
+          secretaryBusy,
+          prefs: pixelPrefs,
+          onChangePrefs: updatePixelPrefs,
+          selectedKey: selectedActorKey,
+          selectedSubKey,
+          onSelectMain: () => {
+            setSelectedSubId(null);
+            setSelectedActorKey(null);
+            if (secAttention && secAttention.kind !== 'question') {
+              void act('secretary.ackAttention', {}, { silent: true, skipVersion: true }).catch(() => {});
+            }
+          },
+          onSelectActor: (actor) => {
+            setSelectedSubId(null);
+            setSelectedActorKey(actor.key);
+          },
+          onSelectSubagent: (subHit) => {
+            if (!subHit?.parentKey || !subHit?.id) return;
+            setSelectedActorKey(subHit.parentKey);
+            setSelectedSubId(subHit.id);
+          },
+          onOpenSettings: () => openSettings(),
+          onOpenCleanup: () => openCleanup({ scope: 'all' }),
+        }) : null,
 
-        // 主秘书原生会话槽始终保活（草稿、滚动与流式输出不丢）；点中 Worker 时仅用 data-hidden 隐藏。
-        h('div', { className: 'ng-chat-host', 'data-hidden': (view !== 'chat' || Boolean(selectedActor)) ? 'true' : 'false' },
-          sessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
-            ? h(SessionProvider, { session: sessionRef }, renderSlot('neige.conversation', {}))
-            : h('div', { className: 'ng-empty-box', style: { margin: 'auto' } },
-              secretaryError
-                ? h(React.Fragment, null,
-                  h('span', { className: 'ng-err-text' }, `会话初始化失败：${secretaryError}`),
-                  h('button', { className: 'ng-btn primary sm', onClick: () => void ensureSecretary(false).catch(() => {}) }, '重试'))
-                : h('span', { className: 'ng-muted' }, L.connecting))),
+        // 原生对话容器：在普通「对话」页 100% 铺满；在「像素厅 / 像素殿」页化作同色温毛玻璃浮窗（右浮书案 / 底浮沉浸），主秘书会话单实例保活！
+        h('div', {
+          className: isPixelView ? `ng-px-chat-float dock-${pixelPrefs.dock || 'side'}` : 'ng-chat-host',
+          'data-hidden': !isChatOrPixel ? 'true' : 'false',
+          'data-px-theme': isPixelView ? pixelChatThemeId : undefined,
+          'data-px-frame': isPixelView ? pixelPrefs.frame : undefined,
+          style: isPixelView ? pixelChatVars : undefined,
+        },
+          h('div', { className: 'ng-chat-host', 'data-hidden': Boolean(activeWorkerInPixel) ? 'true' : 'false' },
+            sessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
+              ? h(SessionProvider, { session: sessionRef }, renderSlot('neige.conversation', {}))
+              : h('div', { className: 'ng-empty-box', style: { margin: 'auto' } },
+                secretaryError
+                  ? h(React.Fragment, null,
+                    h('span', { className: 'ng-err-text' }, `会话初始化失败：${secretaryError}`),
+                    h('button', { className: 'ng-btn primary sm', onClick: () => void ensureSecretary(false).catch(() => {}) }, '重试'))
+                  : h('span', { className: 'ng-muted' }, L.connecting))),
 
-        // 方案 A：点中小人后原地展开 36px 内阁条 + 该 Worker 的完整 DSH 原生会话（无真实 sessionId 时平滑降级展示摘要）。
-        view === 'chat' && selectedActor ? h('div', { className: 'ng-worker-host' },
-          h(NeigeClient.WorkerInlineStrip, {
-            snapshot,
-            actor: selectedActor,
-            persona,
-            ctx,
-            onBackToSecretary: () => setSelectedActorKey(null),
-          }),
-          workerSessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
-            ? h('div', { className: 'ng-chat-host', key: workerSid },
-              h(SessionProvider, { session: workerSessionRef }, renderSlot('neige.worker.conversation', {})))
-            : h('div', { className: 'ng-view-scroll' },
-              h('div', { className: 'ng-card', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
-                h('div', { className: 'ng-muted' }, selectedActor.simulated
-                  ? '演示模拟任务（无真实后端会话）；在真实派发任务上点击小人即可直接嵌入完整 DSH 原生会话与输入框。'
-                  : '该任务尚未建立原生会话或正在初始化连接…'),
-                selectedActor.run?.prompt ? h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '派单指令'), h('div', { className: 'ng-dc' }, selectedActor.run.prompt)) : null,
-                selectedActor.run?.reply ? h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '最新进展'), h('div', { className: 'ng-dc' }, selectedActor.run.reply)) : null))) : null,
+          // 方案 A：点中 Worker 或下级子代理小人后，在浮窗内原地切换为内阁状态条 + 完整 DSH 原生会话
+          activeWorkerInPixel ? h('div', { className: 'ng-worker-host' },
+            h(NeigeClient.WorkerInlineStrip, {
+              snapshot,
+              actor: activeWorkerInPixel,
+              subagent: selectedSub,
+              persona,
+              ctx,
+              onBackToSecretary: () => { setSelectedSubId(null); setSelectedActorKey(null); },
+              onBackToWorker: () => setSelectedSubId(null),
+              onSelectSubagent: (sub) => setSelectedSubId(sub?.id || null),
+            }),
+            workerSessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
+              ? h('div', { className: 'ng-chat-host', key: activeSessionKey || workerSid },
+                h(SessionProvider, { session: workerSessionRef }, renderSlot('neige.worker.conversation', {})))
+              : h('div', { className: 'ng-view-scroll' },
+                h('div', { className: 'ng-card', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+                  h('div', { className: 'ng-muted' }, selectedSub
+                    ? (activeWorkerInPixel.simulated
+                      ? '演示模拟子代理（无真实后端会话）；在真实派发的子代理上点击即可直接嵌入完整 DSH 原生会话。'
+                      : (selectedSub.mode === 'external'
+                        ? '该子代理为外部执行器，无本地可挂载会话。'
+                        : '该子代理尚未建立本地会话或正在初始化连接…'))
+                    : (activeWorkerInPixel.simulated
+                      ? '演示模拟任务（无真实后端会话）；在真实派发任务上点击小人即可直接嵌入完整 DSH 原生会话与输入框。'
+                      : '该任务尚未建立原生会话或正在初始化连接…')),
+                  (selectedSub ? (selectedSub.prompt || selectedSub.label) : activeWorkerInPixel.run?.prompt)
+                    ? h('div', { className: 'ng-dbox' },
+                      h('div', { className: 'ng-dh' }, selectedSub ? '子代理任务' : '派单指令'),
+                      h('div', { className: 'ng-dc' }, selectedSub ? (selectedSub.prompt || selectedSub.label) : activeWorkerInPixel.run.prompt))
+                    : null,
+                  (selectedSub ? selectedSub.reply : activeWorkerInPixel.run?.reply)
+                    ? h('div', { className: 'ng-dbox' },
+                      h('div', { className: 'ng-dh' }, '最新进展'),
+                      h('div', { className: 'ng-dc' }, selectedSub ? selectedSub.reply : activeWorkerInPixel.run.reply))
+                    : null))) : null),
 
         view === 'fleet' ? h('div', { className: 'ng-view-scroll' }, h(NeigeClient.FleetView, { ctx, onSwitchToChat: () => setView('chat') })) : null,
         view === 'projects' ? h('div', { className: 'ng-view-scroll' }, h(NeigeClient.ProjectsView, { ctx, onSwitchToChat: () => setView('chat') })) : null,
         view === 'time' ? h('div', { className: 'ng-view-scroll' }, h(NeigeClient.TimeView, { onSwitchToChat: () => setView('chat') })) : null),
 
-      railCollapsed ? null : h(NeigeClient.StackRightRail, { ctx, onCollapse: toggleRail })));
+      (previewOpen && (previewTabs || []).length > 0)
+        ? h(NeigeClient.PreviewDockPanel, null)
+        : (railCollapsed ? null : h(NeigeClient.StackRightRail, { ctx, onCollapse: toggleRail, onSwitchToChat: jumpToSecretary }))));
 };
 
 /**
@@ -3725,7 +7385,7 @@ NeigeClient.SettingsSection = function SettingsSection({ compact = false }) {
           disabled: busy,
           onChange: (e) => void act('settings.update', { pixelWorld: e.target.checked }).catch(() => {}),
         }),
-        h('span', null, '开启对话页顶部「像素皇宫 / 像素公司」实时伴随舞台（点小人原地切换原生会话，可随时收起）'))),
+        h('span', null, '启用独立「像素殿 / 像素厅」专页标签（1:1 像素沙盘 + 可二次调色的原生对话区）'))),
 
     mpDraft ? h('div', { className: 'ng-set-card' },
       editingStrat ? h(React.Fragment, null,
@@ -4137,12 +7797,65 @@ NeigeClient.plugin = {
     NeigeClient._ctx = ctx;
     NeigeClient._uiWorkspace = null;
 
-    // 0. 可选捕获 uiWorkspace 服务（Cordis 中未显式 inject 的服务直接读 ctx.uiWorkspace 会抛错）。
+    // 0. 可选捕获 uiWorkspace 与 sidebarRight 服务（Cordis 中未显式 inject 的服务直接读会抛错）。
+    //    在主面板处于 neige-panel 时，DSH 的 rightbar 会故意卸载 session surface（activePanelId !== null），
+    //    导致内嵌原生会话里点击文件卡片/文件链接/外部链接调用 sidebarRight.openResource/openTab 时抛
+    //    "sidebarRight: no session surface is mounted"。此处做安全兜底包装：
+    //    - 普通对话页（activePanelId === null，sidebarRight.mounted 有值）100% 透传原方法零改动；
+    //    - 仅当原调用报 "no session surface is mounted" 时，接管并打开内阁原生内联预览器（HTML 沙箱/图片/PDF/代码/文本）或新标签页。
     try {
       ctx.inject(['uiWorkspace'], (services) => {
         NeigeClient._uiWorkspace = services?.uiWorkspace ?? services ?? null;
       });
     } catch { /* 无工作区服务时降级 */ }
+
+    try {
+      ctx.inject(['sidebarRight'], (services) => {
+        const sr = services?.sidebarRight;
+        if (!sr || typeof sr.openResource !== 'function') return;
+        const origOpenResource = sr.openResource.bind(sr);
+        const origOpenTab = typeof sr.openTab === 'function' ? sr.openTab.bind(sr) : null;
+        const isSurfaceUnmounted = (err) => String(err?.message || err || '').includes('no session surface is mounted');
+
+        sr.openResource = function patchedOpenResource(address, options) {
+          try {
+            return origOpenResource(address, options);
+          } catch (err) {
+            if (!isSurfaceUnmounted(err)) throw err;
+            const addr = String(address || '');
+            if (addr.startsWith('dsh-resource://file/')) {
+              NeigeClient.store.openPreview({ address: addr, line: options?.params?.line });
+              return undefined;
+            }
+            NeigeClient.store.toast(`当前面板暂不支持该资源预览：${addr.slice(0, 60)}`);
+            return undefined;
+          }
+        };
+
+        if (origOpenTab) {
+          sr.openTab = function patchedOpenTab(kind, options) {
+            try {
+              return origOpenTab(kind, options);
+            } catch (err) {
+              if (!isSurfaceUnmounted(err)) throw err;
+              if (kind === 'browser' && options?.params?.url) {
+                window.open(options.params.url, '_blank', 'noopener,noreferrer');
+                return undefined;
+              }
+              NeigeClient.store.toast('请切回原生对话页使用右侧工具栏');
+              return undefined;
+            }
+          };
+        }
+
+        services.effect(() => () => {
+          try {
+            sr.openResource = origOpenResource;
+            if (origOpenTab) sr.openTab = origOpenTab;
+          } catch { /* 忽略恢复异常 */ }
+        }, '@local/dsh-neige:sidebar-right-fallback');
+      });
+    } catch { /* 宿主未注册 sidebarRight 时静默跳过 */ }
 
     // 1. 注入唯一前缀样式表。
     ctx.effect(() => {
@@ -4153,8 +7866,12 @@ NeigeClient.plugin = {
       return () => style.remove();
     }, '@local/dsh-neige:styles');
 
-    // 2. 启动共享 store，并根据 persona 动态同步左侧栏与设置页标题（御书房 / 总经办）。
-    void NeigeClient.store.start();
+    // 2. 启动共享 store 与插件级常驻秘书会话保活（热重载/卸载时自动关闭 SSE 并释放会话引用）。
+    ctx.effect(() => {
+      NeigeClient.store.attachSessions(ctx.sessions || ctx.get?.('sessions') || null);
+      void NeigeClient.store.start();
+      return () => NeigeClient.store.stop();
+    }, '@local/dsh-neige:store');
 
     let lastOffice = NeigeClient.store.officeName();
     let disposeSidebar = null;
@@ -4169,7 +7886,7 @@ NeigeClient.plugin = {
         id: 'neige-panel',
         order: 25,
         label: () => NeigeClient.store.officeName(),
-      }, (props) => h(NeigeClient.SealIcon, { persona: NeigeClient.store.getState()?.snapshot?.settings?.persona || 'emperor', size: props.size || 18 })));
+      }, (props) => h(NeigeClient.SidebarSealBadge, { size: props.size || 18 })));
 
       if (disposeSettings) { try { disposeSettings(); } catch { /* 忽略 */ } }
       disposeSettings = ctx.slots.inject('settings.section', () => ctx.slots.register({
