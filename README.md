@@ -1,88 +1,62 @@
-# dsh-neige（内阁 · 御书房 / 总经办）
+# dsh-neige（内阁）
 
-> **Neige (内阁)** — A Chief-of-Staff multi-project orchestration workbench for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/dsh).  
-> **单一指挥面，隔离执行面**：为一个人同时推进多个并行项目而设计——把底层多个并发 Session Worker 的运行折叠成前台“一件事一件事”的有序拍板、清栈与推进。
+[![version](https://img.shields.io/badge/version-0.5.0-informational)](./package.json)
+[![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
+[![node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](./package.json)
+[![dsh](https://img.shields.io/badge/DSH-0.2.2--rc.1%20~%200.3.0-orange)](./package.json)
 
----
+[English](./README.en.md) · 中文
 
-## 核心理念
-
-当你同时维护多个仓库、需求与后台任务时，直接手管十几个会话很快会失控。`dsh-neige` 引入一层**唯一专属主秘书（首辅 / 秘书）**：
-
-- **你只和一位秘书对话**：在工作台内嵌的原生 DSH 对话框里口述目标、拍板选项、验收交付；秘书只做统筹调度与汇报，绝不亲自下场扫仓干重活。
-- **重活全部隔离到独立后台 Session Worker**：每个任务在目标业务目录（及独立 Worktree）中启动由宿主 `sessionController` 持久托管的独立会话，插件热重载不杀 Worker、普通会话零污染。
-- **单待办栈逐项清零**：需要你拍板、确认拆分、验收或整单终签的事项统一进入右侧「待办栈 / 待批案头」，支持一键「推进 #1」或卡片级直操作，秘书在话题自然收口时也会主动提醒你把 `#1` 逐项清完。
-- **分情况团队通知 + 结构化汇报信箱**：Worker 完赛、抛问题、触发熔断或需跨 Worker 协同/交接时，以 DSH 原生 `team-message` 折叠通知条呈报（绝不冒充用户对话气泡），并在用户对话中/弹窗等待时不打断、不刷屏；完整结构化状态随时可由 `neige_check_notifications` 与 `neige_inspect_run` 拉取。
+一个装进 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/dsh) 的插件：**给你派一位只动嘴不动手的秘书，把重活丢给后台独立 Worker 会话去干。**
 
 ---
 
-## 主要能力（v0.5.0）
+## 它解决什么问题
 
-| 模块 | 能力摘要 |
-| :--- | :--- |
-| **双人格工作台** | 内置「朝堂 · 御书房（首辅 / 待批案头 / 办差）」与「现代公司 · 总经办（秘书 / 待办栈 / 编队）」两套文案风格，随时在 DSH 设置页切换 |
-| **嵌入式原生对话** | 复用 DSH 原生 `conversation.content` 槽位，自带独立中转工作区，不侵入业务代码仓；支持重置会话并自动由新秘书读取承接旧会话成果 |
-| **右侧常驻待办栈** | 顶部「推进 #1」一键拉起秘书清栈；支持拖拽排序、项目/类型/多标签筛选、需求「整单通过 / 确认拆分」、任务「标完成 / 交秘书接手」、批量「稍后再看」 |
-| **并发 Worker 编队** | 独立业务目录会话、热/冷遥测分离（SSE 实时流无磁盘写放大）、步数上限与周期工具死循环硬熔断、原地无损换模续跑（`neige_switch_run_model` / 看板一键批量换模） |
-| **原生问询收编** | 截获后台 Worker 的 `ask_user_question` 并持久化为待决卡点，经秘书按你的节奏转呈后原路回填，无需切进 Worker 会话 |
-| **自由标签与直属任务** | 任务无需强制建项目即可一步直派；支持项目/需求/任务自由标签继承与联合筛选 |
-| **证据门控与三档清理** | 验收强校验本轮实证（旧轮证据不抵扣新轮）；一档安全归档已结项与历史异常、二档清理静置待办与异常留痕（需确认）、三档清理已合并旧 Worktree 引用（需确认），硬保护运行中与栈内事项 |
-| **零依赖构建与热重载** | 纯 ESM Host + 零第三方依赖 Client 打包（`scripts/build-client.mjs`）；支持通过 DSH `plugin_manager` 热重载生效，无需重启宿主 |
+你在 DSH 里开一个会话推进项目，做到第三步要跑测试、要扫一遍仓库、要写个文档。这些活塞进当前会话的代价是：主线上下文被工具输出灌满、前面的决策被挤出去、一卡就是十几分钟没法插新需求。于是你很自然地再开几个会话并行——然后就变成十几个标签页来回切，谁在跑、谁跑完了、谁在等你拍板，全靠脑子记。
 
----
+dsh-neige 的做法是把这件事拆成两层：
 
-## 目录结构
+- **一层只负责调度**：主会话里坐一个「秘书」。它读账本、拆任务、派活、盯进度、把结果和待拍板的问题端到你面前。它自己不去扫仓库、不写代码、不跑测试。
+- **另一层只管干活**：每个任务在目标业务目录里起一个**独立的后台 Worker 会话**，由宿主 `sessionController` 托管，号令独立、上下文独立。Worker 干完或卡住，结果回流到账本里。
+- **你来拍板**：验收、改方向、切模型、止损，都是你在同一个对话框里做的决定；秘书负责把决定落成对 Worker 的指令。
 
-```text
-dsh-neige/
-├── index.js                 # DSH Host 插件入口（作用域隔离、13 个主秘书工具、三层有界上下文）
-├── client.js                # 零依赖打包产物（由 npm run build 生成）
-├── cordis.patch.yml         # DSH Bundle 配置补丁
-├── icon.png                 # 插件图标
-├── locale/                  # 中英文国际化词表（zh.json / en.json）
-├── scripts/
-│   ├── build-client.mjs     # 组装 src/client/*.js -> client.js
-│   └── check.mjs            # 全量 ESM 语法静态校验
-├── src/
-│   ├── contract.js          # 状态枚举、称谓预设、API 契约与校验
-│   ├── ledger.js            # 原子落盘 JSON 账本、乐观锁与内置体验数据种子
-│   ├── reducer.js           # 33 动作统一状态机、单栈规则与证据门控
-│   ├── cleanup.js           # 三档清理预览与执行引擎
-│   ├── context.js           # ≤3600 字符三层有界秘书上下文投影
-│   ├── secretary.js         # 专属秘书根会话管理、中转目录与重置交接
-│   ├── notifier.js          # 分情况团队通知调度（team-message/notice）与持久化汇报信箱
-│   ├── workers.js           # 持久宿主 Worker 管理器、scoped 交账工具、防跑飞熔断、原地换模
-│   ├── tools.js             # 主秘书工具集（仅专属秘书根会话可调用）
-│   ├── api.js               # 同源 HTTP/SSE API（/api/neige/*）
-│   └── client/              # 前端视图（api / styles / components / pixel-layout / pixel-renderer / pixel-world / views / entry）
-├── test/
-│   ├── ledger.test.js       # 状态机、账本并发、清理与上下文预算单元测试
-│   └── runtime.test.js      # Mock-Host 集成测试（Worker、熔断、通知、换模、工具隔离）
-├── SPEC.md                  # 产品与契约规范
-├── MODEL-STRATEGY.md        # 模型策略与 requested/bound/observed 三层事实链
-└── HOST-BOUNDARIES.md       # DSH 0.2.2-rc.3 宿主接口边界核验记录
-```
+前台你始终只面对一件事一个人，后台可以同时跑好几个。
 
 ---
 
-## 环境要求与安装
+## 核心特性
 
-- **Node.js**：`>= 22`
-- **DeepSeek Harness**：`>= 0.2.2-rc.1 < 0.3.0`（Web Profile）
+- **派发 / 验收 / 拍板闭环**：`neige_dispatch_task` 派活 → `neige_check_notifications` 收汇报 → `neige_inspect_run` 看细节 → `neige_verify_task` 验收或打回。验收要求本轮证据齐全，打回自动重派，不会「谁没交东西也算完成」。
+- **强制验收证据**：代码类任务默认 `requireEvidenceForCode`，上一轮的旧证据不能抵扣这一轮。
+- **模型策略与容灾**：按场景（轻量扫仓 / 常规开发 / 深度方案 / 视觉核验）配策略库，可绑项目、可配回退链；Worker 欠费或报错中断时用 `neige_switch_run_model` **原地换模型续跑**，已读上下文不丢，也不改全局默认模型。
+- **防跑飞熔断**：单回合步数上限、同一工具连续重复上限、周期工具重复轮次上限三道闸；踩线即硬停并进处理栈，而不是让一个 Worker 在死循环里烧 token。
+- **并发编队**：默认最多 4 个 Worker 并行；同目录冲突默认硬拦（`block`），子代理可关。
+- **原生问询收编**：后台 Worker 若调 `ask_user_question`，宿主侧截获并持久化成「待决卡点」，按你的节奏转呈，回答原路回填给 Worker——你不需要切进 Worker 会话。
+- **跨 Worker 协同**：Worker 之间需要对齐接口、接力时，秘书转发诉求（`notifyChief`），不用人肉搬运上下文。
+- **像素殿**：把编队状态画成一个能看的像素办公室——谁在工位、谁跑完了、谁卡住了，一眼扫过；秘书会用肢体动作提示「有要事商量」。
+- **处理栈（WIP=1）**：所有需要你出手的事（拍板、确认拆分、验收、终签）排队进栈，一次只端一件；支持批量「稍后再看」和三档清理归档。
+- **零第三方运行时依赖**：Host 纯 ESM，客户端由 `scripts/build-client.mjs` 打包成单文件 `client.js`。
 
-### 方式一：本地链接安装到 DSH Web Profile
+---
 
-1. 克隆仓库并构建校验：
+## 快速开始
+
+**要求**：Node.js `>= 22`，DSH `>= 0.2.2-rc.1 < 0.3.0`（Web Profile）。
+
+### 1. 克隆并自检
 
 ```bash
 git clone https://github.com/InkReturn/dsh-neige.git
 cd dsh-neige
-npm run build
-npm run check
-npm test
+npm run build     # 生成 client.js
+npm run check     # 全量 ESM 语法静态校验
+npm test          # 单元测试 + Mock-Host 集成测试
 ```
 
-2. 将本仓库链接到你的 DSH Profile（例如 `~/.dsh/profiles/web/package.json`）：
+### 2. 链进 DSH Profile
+
+在 `~/.dsh/profiles/web/package.json` 里加依赖与 bundle：
 
 ```json
 {
@@ -91,39 +65,165 @@ npm test
   },
   "dsh": {
     "profile": {
-      "bundles": [
-        "@local/dsh-neige"
-      ]
+      "bundles": ["@local/dsh-neige"]
     }
   }
 }
 ```
 
-3. 在 profile 目录执行 `pnpm install`，通过 DSH 插件管理器启用 `@local/dsh-neige` 即可在左侧栏看到「御书房 / 总经办」入口，并在 DSH 设置页配置风格、自动通知与中转工作区目录。
+然后在 profile 目录执行 `pnpm install`。
+
+### 3. 启用
+
+在 DSH 的插件管理里启用 `@local/dsh-neige`，左侧栏会出现「内阁」入口，对话页右侧出现处理栈。随后在设置页配好秘书文案风格（朝堂 / 现代公司）、通知策略和中转工作区目录。
+
+改完源码重新 `npm run build` 后，在插件管理里关闭再启用即可热重载，不需要重启宿主；纯前端改动刷新浏览器即可。
+
+### 4. 最小使用示例
+
+你只需要说人话，秘书负责把它变成账本和 Worker：
+
+> **你**：帮我看看 `D:/work/api` 这个仓库的鉴权中间件有没有明显的坑，出一份结论。
+>
+> **秘书**：已登记任务并派给后台 Worker，在 `D:/work/api` 独立会话里跑，输出到处理栈。*（`neige_dispatch_task`）*
+>
+> **你**：顺便把首页的登录文案改成「密码登录」，这个也你做。
+>
+> **秘书**：这条属于代码改动，需要指定仓库路径和验收标准，先放进待办栈等你补充。*（`neige_manage_task`）*
+>
+> *——后台 Worker 完成——*
+>
+> **秘书**：盘点完成，结论 3 条：①… ②… ③…，证据在 run #12，已进处理栈 #1，要通过还是打回？
+>
+> **你**：通过，第 ② 条另外开个任务修。
+>
+> **秘书**：已验收 run #12，另建任务并派发。*（`neige_verify_task` → `neige_dispatch_task`）*
+
+决定权始终在人手里：秘书不会自己把「已派发」「已送达」说成「已完成」。
 
 ---
 
-## 开发与验证
+## 界面
 
-```bash
-# 重新打包前端 client.js
-npm run build
+<!-- TODO(截图位)：补齐 3 张真实界面截图或 GIF 后替换此段：
+     1) 对话页 + 右侧处理栈（docs/assets/screenshots/desk.png）
+     2) 像素殿编队全景（docs/assets/screenshots/pixel-office.gif）
+     3) 编队列表：模型 / Token / 步数 / 上下文进度条（docs/assets/screenshots/fleet.png）
+-->
 
-# 全量语法检查（Host + Client + Tests）
-npm run check
+像素殿的秘书素材（12 帧动作，插件内按状态驱动）：
 
-# 运行全部单元测试与 Mock-Host 集成测试
-npm test
+![像素殿秘书素材](./assets/pixel/modern-secretary-full.png)
+
+---
+
+## 架构
+
+```mermaid
+flowchart LR
+  U[你] -->|目标 / 拍板 / 验收| C[主会话 · 秘书]
+  C -->|派发 · 追问 · 换模 · 止损| L[(结构化账本<br/>neige-ledger.json)]
+  C -->|neige_dispatch_task| W1[Worker 会话 A<br/>业务目录 / Worktree]
+  C -->|neige_dispatch_task| W2[Worker 会话 B<br/>业务目录 / Worktree]
+  W1 -->|完工 / 卡点 / 熔断| L
+  W2 -->|完工 / 卡点 / 熔断| L
+  L -->|处理栈 · 通知信箱| C
+  C -->|一次一件事| U
 ```
 
-修改源码并构建后，无需重启 DSH 宿主，在插件管理中关闭再启用 `@local/dsh-neige` 即可热重载生效（前端界面改动刷新浏览器页面即可）。
+要点：
+
+- **账本是状态真源**，对话只是命令与解释层，界面是只读投影。
+- `已决定 / 待投递 / 已送达 / 已恢复 / 已验收` 是不同事实，不会混称「完成」。
+- 模型事实分 `requested / bound / observed` 三层记录，没观测到的就是未知，不拿请求值冒充实测值（详见 [MODEL-STRATEGY.md](./MODEL-STRATEGY.md)）。
+- 宿主接口边界见 [HOST-BOUNDARIES.md](./HOST-BOUNDARIES.md)，产品与契约见 [SPEC.md](./SPEC.md)。
 
 ---
 
-## 致谢与参考
+## 配置
 
-- 灵感参考：[deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)
+配置文件：插件 uninstall-safe 的 JSON 账本，默认落在 `dshHomePath('neige-ledger.json')`（由 [cordis.patch.yml](./cordis.patch.yml) 注入，可改）。其余设置项在 DSH 设置页里改，界面随时生效。
+
+### 模型策略
+
+| 字段 | 作用 |
+| :--- | :--- |
+| `strategies` | 命名策略库，一条策略 = 一组候选模型路由（`provider/model`，可带 `effort`） |
+| `tiers` | 场景分档：`light` 轻量扫仓 / `coding` 常规开发 / `reasoning` 深度方案 / `vision` 视觉核验 |
+| `fallbackChain` | 回退链，前一个模型不可用时按序顶上 |
+| `projectBindings` / `projectOverrides` | 按项目绑定策略或覆写 |
+
+### Worker 护栏
+
+| 参数 | 默认值 | 含义 |
+| :--- | :--- | :--- |
+| `maxConcurrent` | `4` | 同时运行的 Worker 上限 |
+| `maxStepsPerTurn` | `120` | 单回合步数上限，超过即熔断（可 10–500） |
+| `singleToolRepeatLimit` | `15` | 同一工具连续调用上限 |
+| `cycleToolRepeatRounds` | `6` | 周期性工具重复轮次上限（抓死循环） |
+| `cwdConflictPolicy` | `block` | 同目录冲突策略 |
+| `recoveryPolicy` | `auto_fallback` | 中断后的恢复策略（按规则内模型顺序自动顶上，全耗尽才交秘书） |
+| `requireEvidenceForCode` | `true` | 代码类任务验收必须有本轮证据 |
+| `allowSubagents` | `true` | 是否允许 Worker 再派子代理 |
+
+### 其他
+
+- **秘书文案风格**：朝堂（首辅 / 办差）或现代公司（秘书 / 编队），纯文案差异。
+- **通知策略**：团队消息折叠通知，默认 5s 去抖、60s 未读冷却；你在输入、思考或弹窗等待时不打断，积压项在你发出下一条消息后补推。
+
+---
+
+## FAQ
+
+**Q：这和直接在 DSH 里多开几个会话有什么区别？**
+多开会话你得自己记住每个会话在跑什么、跑到哪、有没有等你回话。dsh-neige 把这部分状态外化成账本和编队视图，并且把「等你决策」的事收进一个栈里排队，不用靠记忆力维护并发。
+
+**Q：Worker 会不会污染我的主会话上下文？**
+不会。Worker 是独立会话、独立目录，插件默认排除它们，不参与主秘书的上下文注入；秘书只拿账本摘要和栈顶事项。
+
+**Q：秘书会不会自己动手改代码？**
+工具面是分工的：秘书只做调度与汇报，重活只能通过 `neige_dispatch_task` 交出去。代码改动必须经你验收通过，且默认要求本轮证据。
+
+**Q：Worker 卡住、欠费或报错了怎么办？**
+踩到步数/重复阈值会被熔断硬停并进处理栈；欠费或报错中断的，秘书可直接 `neige_switch_run_model` 原地换模型续跑（保留已读上下文），也可以中止归档后重派。
+
+**Q：数据存在哪？会外传吗？**
+只写插件自己的本地 JSON 账本，没有远端服务。
+
+**Q：必须在 Windows 上用吗？**
+插件本身跨平台，路径与目录都由 DSH 配置决定；本项目主要在 Windows + DSH Web Profile 下实机验收。
+
+**Q：升级后要重启宿主吗？**
+不用。改完重新 `npm run build`，在插件管理里关闭再启用即可热重载。
+
+---
+
+## 开发
+
+```bash
+npm run build   # src/client/*.js -> client.js
+npm run check   # Host / Client / 测试全量语法校验
+npm test        # 状态机、账本并发、清理、上下文预算、Mock-Host 集成
+```
+
+目录速览：
+
+```text
+index.js          # Host 插件入口：插槽注册、工具挂载、上下文注入
+src/tools.js      # 主秘书的 15 个工具（仅专属秘书会话可调）
+src/ledger.js     # 原子落盘 JSON 账本 + 乐观锁
+src/reducer.js    # 统一状态机（单栈规则、证据门控）
+src/workers.js    # Worker 生命周期、交账工具、熔断、原地换模
+src/notifier.js   # 分情况通知调度与持久化汇报信箱
+src/context.js    # 有界上下文投影（压在小预算内）
+src/client/       # 前端视图、像素殿渲染与布局
+test/             # 单元测试 + Mock-Host 集成测试
+```
+
+---
 
 ## License
 
 [MIT](./LICENSE) © 2026 InkReturn
+
+灵感参考：[deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)
