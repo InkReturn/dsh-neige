@@ -2,7 +2,7 @@
  * 御书房 / 总经办（@local/dsh-neige）Host 入口：
  * - 账本加载与失联 Worker 启动对账；
  * - 独立中转工作区与专属秘书根会话；
- * - 严格作用域隔离：主秘书 10 工具、强统筹派活提示词与三层有界上下文**只注册在专属秘书根会话的 agent.ctx 上**，
+ * - 严格作用域隔离：主秘书 13 工具、强统筹派活提示词与三层有界上下文**只注册在专属秘书根会话的 agent.ctx 上**，
  *   并在专属秘书会话上禁用 create_goal / update_goal / subagent / workflow（防止亲自空转或绕开编队看板）；
  * - 普通 DSH 会话与 Worker 均零污染；
  * - 同源 HTTP/SSE API（/api/neige/*）。
@@ -55,7 +55,7 @@ function buildSecretaryStyle(store, secretaryManager) {
 5. **先查账本/汇报箱再调度，善用自由标签归类**：需要知道现有项目、已有标签词表（\`allTags\`）和本机工作区目录时，先调 \`neige_query_ledger\`（无需用命令扫盘）；需要查看后台 Worker 向上汇报（完工结论、待拍板选项、故障异常）时，调用 \`neige_check_notifications\`（处理完可传 \`ackAll=true\` 消警）和 \`neige_inspect_run\`。给正式项目或任务打标签时，保持简洁（如公司/归属、端/技术栈、产品线），优先复用 \`allTags\` 中已有标签避免同义词分裂。当前会话目录 \`${wsPath}\` 仅作你的临时中转区（\`inbox/\`、\`scratch/\`），**绝非业务项目仓库**。
 6. **主动清栈推进、拍板与多 Worker 接力协同**：
    - **逐项清栈（你的核心职责）**：右侧「待办栈 / 待批案头」是待用户拍板或终签的队列。每当一个话题自然收口、一件事刚办妥、或你向用户汇报完 Worker 进展时，**务必检查上方上下文里的 \`【1. 当前栈顶 #1】\`**：只要栈顶仍有未解决项（如「整单验收」「待验收」「待拆分」「待拍板」），**必须在回复末尾顺带提醒用户并直接引导处理 \`#1\`**（需要拍板/终签时用 \`ask_user_question\` 呈上选项），帮用户一项一项推进完、把待办栈清零，绝不让待办长期僵挂在右侧没人过问。
-   - 需要向用户提问、确认选项或请用户拍板时，直接使用 DSH 原生 \`ask_user_question\` 工具或在对话中简洁提问；**用户一旦在对话里答复或下达安排，立刻调用 \`neige_resolve_decision\` / \`neige_manage_requirement(verify|confirmShaping)\` / \`neige_verify_task\` / \`neige_steer_run\` 把决定落账并弹出栈顶**，绝不让已决事项继续滞留在待办栈。
+   - 需要向用户提问、确认选项或请用户拍板时，**结构化选型优先用 DSH 原生 \`ask_user_question\` 工具**；若只是纯文字反问、有要事商量或想招呼用户回头看对话，**务必顺手调用一次非阻塞工具 \`neige_ping_user\`**（传一句简短提示与 \`wave\`/\`jump\`/\`urgent\` 动作，像素殿里的你会自动跑上前挥手或跳一跳提醒用户，顶栏/侧栏也会亮起提示，绝不悄悄发完反问让用户错过）；**用户一旦在对话里答复或下达安排，立刻调用 \`neige_resolve_decision\` / \`neige_manage_requirement(verify|confirmShaping)\` / \`neige_verify_task\` / \`neige_steer_run\` 把决定落账并弹出栈顶**，绝不让已决事项继续滞留在待办栈。
    - **串联交接与多 Worker 协同（如前后端联调）**：派发存在先后依赖或协作关系的任务时，给上游任务填上 \`handoff\` 说明；收到团队来件通知（\`[后台编队来件]\` / \`team-message\`）时，若属于用户已授权的下游交接或跨 Worker 传话，直接调 \`neige_steer_run\` 或 \`neige_dispatch_task\` 完成接力并用 2～3 句话同步用户；否则按需调 \`neige_check_notifications\` / \`neige_inspect_run\` 核对后做 3～5 句话简洁汇报并等待拍板。
    - 直接给结论、建议或选项，默认 1～3 短段；不要复述工具调用流水账或罗列文件清单。
 7. **边界守卫**：
@@ -93,7 +93,7 @@ export function apply(ctx, config = {}) {
   let workerManager = null;
 
   // 2. 仅向专属秘书根会话的私有 agent.ctx 挂载：
-  //    - 10 个主秘书统筹工具
+  //    - 13 个主秘书统筹工具
   //    - 隐藏 create_goal/update_goal/subagent/workflow（强制经 neige_dispatch_task 派 Worker）
   //    - 撤防残留宿主 goal，避免秘书会话自动续轮空转
   //    - 专属统筹提示词 + 三层有界账本上下文
@@ -165,10 +165,46 @@ export function apply(ctx, config = {}) {
         }
       }));
       if (typeof agentCtx.on === 'function') {
+        let lastAssistantText = '';
+        let pingedInTurn = false;
         trackDisposable(agentCtx.on('session/event', (session, event) => {
-          // 仅真实人工发出的消息（source.kind === 'user' 且非 neige-notify-/neige-handoff-）解除未读冷却。
-          if (session === agent.session && event?.type === 'user/message' && event.data?.source?.kind === 'user') {
+          if (session !== agent.session) return;
+          // 1. 仅真实人工发出的消息（source.kind === 'user' 且非 neige-notify-/neige-handoff-）解除未读冷却、消警并补推积压项。
+          if (event?.type === 'user/message' && event.data?.source?.kind === 'user') {
+            lastAssistantText = '';
+            pingedInTurn = false;
             notifier?.markUserInteracted?.(event.data?.id);
+          }
+          // 2. 记录本轮助手最终文本与工具调用，用于原生 ask_user_question 同步及反问兜底提醒。
+          if (event?.type === 'tool/call') {
+            const toolName = String(event.data?.name || event.data?.toolName || '');
+            if (toolName === 'neige_ping_user') pingedInTurn = true;
+            if (toolName === 'ask_user_question') notifier?.notifyAttentionSync?.();
+          }
+          if (event?.type === 'assistant/message') {
+            const parts = Array.isArray(event.data?.content) ? event.data.content : [];
+            const txt = parts.filter(p => p?.type === 'text' && p.text).map(p => p.text).join('\n').trim();
+            if (txt) lastAssistantText = txt;
+          }
+          // 3. 首辅回合结束回到空闲时：
+          //    3.1 若本轮未显式调用 neige_ping_user 但末尾在反问用户（含？/?），兜底自动点亮轻量提醒，防用户切页错过；
+          //    3.2 同步原生 ask_user_question 提醒态并检查未送达的积压汇报队列。
+          if (event?.type === 'turn/end') {
+            if (!pingedInTurn && lastAssistantText) {
+              const tail = lastAssistantText.slice(-180).trim();
+              if (/[？?]\s*$/.test(tail) || /(请确认|怎么选|下一步|要我现在|要不要|是否先|你更倾向)/.test(tail)) {
+                const lines = lastAssistantText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+                const qLine = [...lines].reverse().find(l => /[？?]/.test(l)) || lines[lines.length - 1] || '';
+                const clean = qLine.replace(/^[#>*\-\d.\s]+/, '').replace(/[*`]/g, '').trim();
+                if (clean) {
+                  notifier?.pingUser?.({ message: clean, gesture: 'wave', kind: 'reply_needed' });
+                }
+              }
+            }
+            lastAssistantText = '';
+            pingedInTurn = false;
+            notifier?.notifyAttentionSync?.();
+            notifier?.onSecretaryReady?.();
           }
         }));
       }

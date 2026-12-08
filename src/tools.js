@@ -642,5 +642,16 @@ export function buildSecretaryTools(store, workerManager, ctx, secretaryManager 
         hint,
       };
     }),
+
+    define('neige_ping_user', '轻量非阻塞呼叫用户（无需弹结构化卡片）：在像素殿里让秘书跳一跳/跑上前挥手冒泡提示「有要事商量」，同时在顶栏/侧栏亮起醒目提醒。当你在对话里反问用户、请用户定下一步或有要事需要对方回头看对话时顺手调用；用户一回复即自动消警。', {
+      message: { type: 'string', description: '气泡与提醒条显示的简短一句话（建议 8～28 字，如「开物求索这 5 条先开哪项？」或「有要事商量，请定下一步」）' },
+      gesture: { type: 'string', enum: ['wave', 'jump', 'urgent'], description: '像素殿动作：wave 跑到老板桌前挥手招呼（默认）、jump 原地跳一跳吸引注意、urgent 急事连跳带光环' },
+    }, ['message'], async args => {
+      if (!notifier || typeof notifier.pingUser !== 'function') {
+        return { ok: false, error: '提醒通道未就绪' };
+      }
+      const att = notifier.pingUser({ message: args.message, gesture: args.gesture || 'wave' });
+      return { ok: true, attention: att, summary: `已提醒用户：${att.message}` };
+    }),
   ];
 }
