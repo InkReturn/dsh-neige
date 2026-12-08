@@ -3,7 +3,7 @@
  * - 角色识别、主题皮肤解析与偏好持久化
  * - 活跃会话演员推导（按任务级 key 固定身份）
  * - 动态工位数计算（computeRequiredPods）与稳定席位分配器（allocateSeats）：
- *   去红毯奏报的任务仍保留其固定工位号，彻底杜绝缩表叠罗汉与反复换桌
+ *   桌数只等于真正在工位干活的演员数，去红毯奏报立即释放工位号，空号就地压缩，杜绝人走桌留的空座位
  * - 南侧贴底锚定 + 自下而上动态扩张大平层生成器（窄屏自适应 3 列、宽屏 4 列）
  */
 (() => {
@@ -325,51 +325,33 @@
   };
 
   /**
-   * 计算当前在岗演员至少需要的工位总数（纯函数）：
-   * 1. 仍在岗（含去红毯奏报）且已拥有固定工位号的任务，保留其原有工位号，防止因去奏报缩表导致高号位员工被迫叠桌；
-   * 2. 尚未领过工位的在岗工作任务，按最小空位依次模拟分配；
-   * 3. 没人干活且无保留工位时返回 0（空殿不摆空桌）。
+   * 计算当前在岗演员本轮需要的工位总数（纯函数）。
+   *
+   * 设计取舍（2026-12-08 修「空座位残留」）：
+   * 1. 只有 stageState === 'working' 的演员真正坐在工位上，桌数严格等于其人数，中间空号立刻被压缩掉；
+   * 2. 去红毯奏报（review / 待拍板 / 异常）的人不再保留原工位号，桌椅随在岗人数同步收缩，避免人走桌留；
+   * 3. 代价是奏报结束回到工位时按最小空位重新入座，可能换桌——「空桌」与「换桌」只能二选一，这里选收桌；
+   * 4. 没人干活时返回 0，空殿不摆空桌。
    *
    * @param {Array<object>} actors 当前在岗演员列表（需含 taskId 与 stageState）。
-   * @param {Map<string,number>|null|undefined} prevHomePod 上一轮的固定工位表。
-   * @returns {number} 本轮布局至少需要生成的工位总数（0..24）。
+   * @returns {number} 本轮布局需要生成的工位总数（0..24）。
    */
-  NeigeClient.computeRequiredPods = function computeRequiredPods(actors, prevHomePod) {
-    // 1. 统计当前仍在岗任务已保留的固定工位号，已离场任务的旧工位自动释放。
+  NeigeClient.computeRequiredPods = function computeRequiredPods(actors) {
+    // 1. 只筛选真正坐在工位上的演员，奏报中/已离场的人一律不占桌。
     const list = Array.isArray(actors) ? actors : [];
-    const live = new Set(list.map((a) => a.taskId));
-    const taken = new Set();
-    let maxSlot = -1;
-    if (prevHomePod && typeof prevHomePod.entries === 'function') {
-      for (const [tid, slot] of prevHomePod.entries()) {
-        if (live.has(tid) && Number.isInteger(slot) && slot >= 0 && slot < 24) {
-          taken.add(slot);
-          if (slot > maxSlot) maxSlot = slot;
-        }
-      }
-    }
-    // 2. 为尚未分配过固定工位的新工作任务预占最小空位，确保总工位数严格大于最大工位号。
-    for (const a of list) {
-      if (a.stageState !== 'working') continue;
-      if (prevHomePod?.has(a.taskId) && taken.has(prevHomePod.get(a.taskId))) continue;
-      let s = 0;
-      while (taken.has(s) && s < 24) s += 1;
-      if (s < 24) {
-        taken.add(s);
-        if (s > maxSlot) maxSlot = s;
-      }
-    }
-    return Math.max(0, Math.min(24, maxSlot + 1));
+    const working = list.filter((a) => a && a.stageState === 'working');
+    // 2. 桌数 = 在岗工作人数；不再用「历史最大工位号 + 1」从 0 连续铺满（那正是空桌的来源）。
+    return Math.max(0, Math.min(24, working.length));
   };
 
   /**
    * 稳定席位分配器（纯函数，跨快照调用）：给每个在岗任务算出「当前该坐哪一区的哪一号位」。
    *
    * 设计要点：
-   * 1. homePod 记 taskId → 固定工位号，一旦分配终身不变：任务去红毯奏报再回来，一定坐回原桌；
+   * 1. homePod 记 taskId → 固定工位号，仅在任务「仍在工位干活」期间有效：去红毯奏报即时释放，桌数随人数收缩；
    * 2. seatMap 记 taskId → 当前所在区（pod 工位 / report 奏报位）与站位，跨快照、跨 run 重建都不丢；
    * 3. 已离场任务从两张表清掉，席位释放给新任务；
-   * 4. 去奏报的任务仍保留自己的工位号，且搭配 computeRequiredPods 不再因缩表把高号位挤去叠桌；
+   * 4. 奏报结束回到工位时按最小空位重新入座（可能换桌），保证空号被立刻填满、殿里不残留空桌；
    * 5. 同一区内绝不两人同桌（即便极端情况下外部传入较小 podCount，也会优先避开当前在座员工）。
    *
    * @param {Array<object>} actors 当前在岗演员列表（需含 taskId 与 stageState）。
@@ -380,12 +362,13 @@
    * @returns {{assignments:Array<{index:number,taskId:string,kind:'pod'|'report',slot:number}>,seatMap:Map,homePod:Map}}
    */
   NeigeClient.allocateSeats = function allocateSeats(actors, podCount, reportCount, prevSeatMap, prevHomePod) {
-    // 1. 拷贝席位表并清理已离场任务。
+    // 1. 拷贝席位表，并清理两类过期记录：已离场任务，以及已去红毯奏报任务占着的工位号（不清就永远收不掉桌子）。
     const seatMap = new Map(prevSeatMap || []);
     const homePod = new Map(prevHomePod || []);
     const live = new Set(actors.map((a) => a.taskId));
+    const workingIds = new Set(actors.filter((a) => a.stageState === 'working').map((a) => a.taskId));
     for (const tid of [...seatMap.keys()]) { if (!live.has(tid)) seatMap.delete(tid); }
-    for (const tid of [...homePod.keys()]) { if (!live.has(tid)) homePod.delete(tid); }
+    for (const tid of [...homePod.keys()]) { if (!live.has(tid) || !workingIds.has(tid)) homePod.delete(tid); }
 
     const takenPods = new Set();
     const activeOccupiedPods = new Set();
@@ -403,16 +386,17 @@
           takenReport.add(rec.slot);
         }
       }
+      // 只有仍在工位干活的演员才锁住固定工位号；去奏报的已在第 1 步释放，回来时按最小空位重新入座。
       const home = homePod.get(a.taskId);
-      if (home !== undefined && home < podCount) {
+      if (wantKind === 'pod' && home !== undefined && home < podCount) {
         takenPods.add(home);
-        if (wantKind === 'pod') activeOccupiedPods.add(home);
+        activeOccupiedPods.add(home);
       }
     });
 
     const claimFree = (taken, total, fallbackAvoid = null) => {
       for (let i = 0; i < total; i++) { if (!taken.has(i)) return i; }
-      // 极端保护：若所有位都被保留占用但存在「暂去奏报的空桌」，优先避开当前有人在座的桌子，绝不叠罗汉。
+      // 极端兜底：正常不会走到这里（桌数恒等于在岗人数，必有空位）；仅在外部传入重复占位的席位表时，优先避开有人在座的桌子，绝不叠罗汉。
       if (fallbackAvoid) {
         for (let i = 0; i < total; i++) { if (!fallbackAvoid.has(i)) return i; }
       }

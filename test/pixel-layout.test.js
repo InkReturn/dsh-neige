@@ -1,7 +1,7 @@
 /**
  * 像素殿布局与席位稳定性回归测试（纳入 npm test 长期守护）：
- * 1. 验证动态工位数（computeRequiredPods）+ allocateSeats 在「非末位去红毯奏报」时绝不缩表叠罗汉；
- * 2. 验证奏报返回原桌、run 重建不换桌、尾员离场自然缩表、中段离场后新人补空桌、20 轮抖动零换桌零同桌；
+ * 1. 验证动态工位数（computeRequiredPods）+ allocateSeats 在有人去红毯奏报时立刻收桌、空号压缩、绝不残留空座位；
+ * 2. 验证桌数恒等于在岗人数、工位号连续铺满 0..n-1、无空桌无叠桌、在岗成员不变时零换桌、奏报回来按最小空位入座；
  * 3. 验证窄屏（<760px）自动切 3 列提大缩放、宽屏 4 列严格向上扩张且红毯与御案间留足铭牌防压桌空间。
  */
 import test from 'node:test';
@@ -21,7 +21,7 @@ function loadPixelLayout() {
   return ctx.NeigeClient;
 }
 
-test('动态工位缩表防叠罗汉：4 人在岗时 t0 去奏报，t1..t3 保持原位且零叠桌，t0 回来坐回原桌', () => {
+test('空座位收桌：去红毯奏报即释放工位，桌数随在岗人数收缩、空号立刻压缩，回来按最小空位入座', () => {
   const { computeRequiredPods, allocateSeats } = loadPixelLayout();
   const mk = (states) => states.map(([taskId, stageState]) => ({ taskId, stageState }));
 
@@ -29,12 +29,24 @@ test('动态工位缩表防叠罗汉：4 人在岗时 t0 去奏报，t1..t3 保�
   let homePod = new Map();
   const step = (states) => {
     const actors = mk(states);
-    const pods = computeRequiredPods(actors, homePod);
+    const pods = computeRequiredPods(actors);
     const r = allocateSeats(actors, pods, 16, seatMap, homePod);
     seatMap = r.seatMap;
     homePod = r.homePod;
     const byTask = {};
-    for (const as of r.assignments) byTask[as.taskId] = `${as.kind}#${as.slot}`;
+    const occupied = [];
+    for (const as of r.assignments) {
+      byTask[as.taskId] = `${as.kind}#${as.slot}`;
+      if (as.kind === 'pod') occupied.push(as.slot);
+    }
+    // 通用不变式：桌数严格等于在岗工作人数，且工位号恰好铺满 0..pods-1（既无空桌也无叠桌）
+    const workingCount = states.filter(([, st]) => st === 'working').length;
+    assert.equal(pods, workingCount, `桌数必须等于在岗工作人数：${pods} !== ${workingCount}`);
+    assert.deepEqual(
+      [...occupied].sort((a, b) => a - b),
+      Array.from({ length: pods }, (_, i) => i),
+      `工位号必须连续铺满 0..${pods - 1}，不得残留没人坐的空桌`,
+    );
     return { pods, byTask };
   };
 
@@ -43,37 +55,32 @@ test('动态工位缩表防叠罗汉：4 人在岗时 t0 去奏报，t1..t3 保�
   assert.equal(s1.pods, 4);
   assert.equal(new Set(Object.values(s1.byTask)).size, 4);
 
-  // 2. t0 去红毯奏报 -> 仍保留 4 张桌（t0 保留 pod#0），t1/t2/t3 纹丝不动、绝不把 t3 挤到 pod#2 叠桌
+  // 2. t0 去红毯奏报 -> 立刻收掉一张桌（不再保留 t0 的工位号），在座 3 人各占一桌且无空桌
   const s2 = step([['t0', 'waiting_decision'], ['t1', 'working'], ['t2', 'working'], ['t3', 'working']]);
-  assert.equal(s2.pods, 4, 't0 去奏报时应保留其固定工位，不得缩成 3 张桌导致高号位叠罗汉');
+  assert.equal(s2.pods, 3, 't0 去奏报后必须收掉一张桌，绝不能把人走桌留的空座位留在殿里');
   assert.match(s2.byTask.t0, /^report#/);
-  assert.equal(s2.byTask.t1, s1.byTask.t1);
-  assert.equal(s2.byTask.t2, s1.byTask.t2);
-  assert.equal(s2.byTask.t3, s1.byTask.t3);
   assert.equal(new Set([s2.byTask.t1, s2.byTask.t2, s2.byTask.t3]).size, 3, '在座 3 人必须各占一桌，严禁叠罗汉');
 
-  // 3. t0 回到工位 -> 坐回 pod#0，全员复原
+  // 3. t0 回到工位 -> 恢复 4 张桌，坐进当时的最小空位（可能不是原桌，这是「人走即收桌」的必然代价）
   const s3 = step([['t0', 'working'], ['t1', 'working'], ['t2', 'working'], ['t3', 'working']]);
   assert.equal(s3.pods, 4);
-  assert.deepEqual(s3.byTask, s1.byTask);
+  assert.equal(new Set(Object.values(s3.byTask)).size, 4);
 
-  // 4. 末位 t3 结案离场 -> 自动收缩回 3 张桌，其余 3 人不动
+  // 4. 有人在岗结案离场 -> 桌数同步收缩，绝不留空桌
   const s4 = step([['t0', 'working'], ['t1', 'working'], ['t2', 'working']]);
   assert.equal(s4.pods, 3);
-  assert.equal(s4.byTask.t0, s1.byTask.t0);
-  assert.equal(s4.byTask.t1, s1.byTask.t1);
-  assert.equal(s4.byTask.t2, s1.byTask.t2);
+  assert.equal(new Set(Object.values(s4.byTask)).size, 3);
 
-  // 5. 中段 t1 离场 -> t0 与 t2 不换桌，新人 t4 入场精准补 t1 的空桌
+  // 5. 中段再离场 -> 只剩 2 张桌；新人入场补进空位，桌号绝不撑过在岗人数
   const s5 = step([['t0', 'working'], ['t2', 'working']]);
-  assert.equal(s5.byTask.t0, s1.byTask.t0);
-  assert.equal(s5.byTask.t2, s1.byTask.t2);
+  assert.equal(s5.pods, 2);
   const s6 = step([['t0', 'working'], ['t2', 'working'], ['t4', 'working']]);
-  assert.equal(s6.byTask.t4, s1.byTask.t1);
+  assert.equal(s6.pods, 3);
   assert.equal(new Set(Object.values(s6.byTask)).size, 3);
+  assert.ok(!Object.values(s6.byTask).includes('pod#3'), '新人不许把桌号撑到在岗人数之外，否则又会出现空桌');
 });
 
-test('动态工位数 20 轮高频状态抖动：无换桌、无同桌、无叠罗汉', () => {
+test('动态工位数 20 轮高频状态抖动：零空桌、零叠桌，在岗成员不变时零换桌', () => {
   const { computeRequiredPods, allocateSeats } = loadPixelLayout();
   const mk = (states) => states.map(([taskId, stageState]) => ({ taskId, stageState }));
 
@@ -81,36 +88,43 @@ test('动态工位数 20 轮高频状态抖动：无换桌、无同桌、无叠�
   let homePod = new Map();
   const run = (states) => {
     const actors = mk(states);
-    const pods = computeRequiredPods(actors, homePod);
+    const pods = computeRequiredPods(actors);
     const r = allocateSeats(actors, pods, 16, seatMap, homePod);
     seatMap = r.seatMap;
     homePod = r.homePod;
     const byTask = {};
-    for (const as of r.assignments) byTask[as.taskId] = `${as.kind}#${as.slot}`;
-    return byTask;
+    const occupied = [];
+    for (const as of r.assignments) {
+      byTask[as.taskId] = `${as.kind}#${as.slot}`;
+      if (as.kind === 'pod') occupied.push(as.slot);
+    }
+    return { byTask, occupied, pods };
   };
-
-  const base = run([
-    ['t0', 'working'], ['t1', 'working'], ['t2', 'working'], ['t3', 'working'], ['t4', 'working'],
+  const statesOf = (i) => ([
+    ['t0', i % 3 === 0 ? 'waiting_decision' : 'working'],
+    ['t1', i % 5 === 0 ? 'error' : 'working'],
+    ['t2', i % 2 === 0 ? 'review' : 'working'],
+    ['t3', 'working'],
+    ['t4', i % 4 === 0 ? 'waiting_decision' : 'working'],
   ]);
 
+  let prev = null;
   for (let i = 0; i < 20; i += 1) {
-    const states = [
-      ['t0', i % 3 === 0 ? 'waiting_decision' : 'working'],
-      ['t1', i % 5 === 0 ? 'error' : 'working'],
-      ['t2', i % 2 === 0 ? 'review' : 'working'],
-      ['t3', 'working'],
-      ['t4', i % 4 === 0 ? 'waiting_decision' : 'working'],
-    ];
-    const g = run(states);
-    const seatedSlots = [];
-    for (const [tid, st] of states) {
-      if (st === 'working') {
-        assert.equal(g[tid], base[tid], `第 ${i} 轮 ${tid} 发生换桌：${g[tid]} !== ${base[tid]}`);
-        seatedSlots.push(g[tid]);
+    const states = statesOf(i);
+    const cur = run(states);
+    const workingIds = states.filter(([, st]) => st === 'working').map(([tid]) => tid).sort();
+    assert.equal(cur.pods, workingIds.length, `第 ${i} 轮桌数必须等于在岗人数`);
+    assert.deepEqual(
+      [...cur.occupied].sort((a, b) => a - b),
+      Array.from({ length: cur.pods }, (_, k) => k),
+      `第 ${i} 轮出现空桌或叠桌：${JSON.stringify(cur.byTask)}`,
+    );
+    if (prev && prev.workingIds.join(',') === workingIds.join(',')) {
+      for (const tid of workingIds) {
+        assert.equal(cur.byTask[tid], prev.byTask[tid], `第 ${i} 轮在岗成员未变，${tid} 不应换桌：${cur.byTask[tid]} !== ${prev.byTask[tid]}`);
       }
     }
-    assert.equal(new Set(seatedSlots).size, seatedSlots.length, `第 ${i} 轮出现多人叠坐同一张桌：${JSON.stringify(g)}`);
+    prev = { byTask: cur.byTask, workingIds };
   }
 });
 
@@ -118,7 +132,7 @@ test('空殿不虚摆空桌 + 窄屏自动 3 列 + 宽屏 4 列严格自下而�
   const { computeRequiredPods, buildAudienceFloorplan } = loadPixelLayout();
 
   // 1. 仅奏报且无历史工位时，空殿不虚摆空桌
-  assert.equal(computeRequiredPods([{ taskId: 't0', stageState: 'waiting_decision' }], new Map()), 0);
+  assert.equal(computeRequiredPods([{ taskId: 't0', stageState: 'waiting_decision' }]), 0);
 
   // 2. 窄屏（freeW = 576）自动切 3 列且世界宽收敛到 820（相对 1128 显著放大画面）
   const narrow = buildAudienceFloorplan(4, 8, 576, 714);

@@ -191,11 +191,11 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
 
   // 2. 自由区尺寸（画布扣除对话浮窗后的真实可用宽高）与稳定席位联合计算大殿布局：
   //    把 computeRequiredPods + buildAudienceFloorplan + allocateSeats 放在同一次计算里，
-  //    确保去红毯奏报的任务仍保留固定工位，彻底消灭动态缩表叠罗汉。
+  //    桌数只跟真正在岗干活的人数走：奏报离场即释放工位号，空号压缩，殿里不残留空桌。
   const [freeArea, setFreeArea] = useState({ w: 900, h: 800 });
   const seatStateRef = useRef({ seatMap: new Map(), homePod: new Map() });
   const layoutState = useMemo(() => {
-    const requiredPods = NeigeClient.computeRequiredPods(derived.actors, seatStateRef.current.homePod);
+    const requiredPods = NeigeClient.computeRequiredPods(derived.actors);
     const floorPlan = NeigeClient.buildAudienceFloorplan(requiredPods, derived.maxConcurrent, freeArea.w, freeArea.h);
     const alloc = NeigeClient.allocateSeats(
       derived.actors,
