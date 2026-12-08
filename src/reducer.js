@@ -1952,13 +1952,24 @@ export function reconcileRunningRuns(state, liveSessionIds) {
   const live = liveSessionIds instanceof Set ? liveSessionIds : new Set(liveSessionIds || []);
   const interrupted = [];
   const autoCompleted = [];
-  // 2. 遍历非模拟活跃（running/paused）Run：已自然 turn/end(completed) 的订正为 completed，其余失联标 interrupted。
+  // 2. 遍历非模拟活跃（running/paused）Run：存活运行中清理旧残留 failed 命令；失联则按尾帧订正 completed 或 interrupted。
+  let cleanedStaleCommands = 0;
   state.runs.forEach(run => {
     if (run.simulated || !['running', 'paused'].includes(run.status)) return;
-    if (run.sessionId && live.has(run.sessionId)) return;
+    const t = findTask(state, run.taskId);
+    if (run.sessionId && live.has(run.sessionId)) {
+      if (run.status === 'running' && t?.status === 'running' && (run.observed || (run.steps || 0) > 0)) {
+        for (const cmd of state.commands || []) {
+          if (cmd.runId === run.id && ['failed', 'unknown'].includes(cmd.deliveryStatus)) {
+            cmd.deliveryStatus = 'cancelled';
+            cleanedStaleCommands += 1;
+          }
+        }
+      }
+      return;
+    }
     const lastTrace = Array.isArray(run.trace) && run.trace.length ? run.trace[run.trace.length - 1] : null;
     const alreadyDone = run.status === 'running' && lastTrace?.type === 'turn/end' && lastTrace?.reason === 'completed';
-    const t = findTask(state, run.taskId);
     if (alreadyDone) {
       run.status = 'completed';
       run.workerPresence = 'idle';
@@ -1978,7 +1989,7 @@ export function reconcileRunningRuns(state, liveSessionIds) {
     interrupted.push(run.id);
   });
   // 3. 同步处理栈并记录事实。
-  if (interrupted.length || autoCompleted.length) {
+  if (interrupted.length || autoCompleted.length || cleanedStaleCommands > 0) {
     syncStack(state);
     if (autoCompleted.length) recordChange(state, `启动对账：${autoCompleted.length} 个已完工执行自动收口`);
     if (interrupted.length) recordChange(state, `启动对账：${interrupted.length} 个执行会话已失联，对应任务转中断并入栈`);

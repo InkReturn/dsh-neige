@@ -611,12 +611,22 @@ export function createLedgerStore(filePath, options = {}) {
       } catch (err) {
         if (err.code !== 'ENOENT') throw err;
       }
-      // 2. 首次启动：用初始状态落盘；否则解析并规范化缺失字段。
+      // 2. 首次启动：用初始状态落盘；否则解析、规范化并清理历史遗留的只读 cleanup.preview 膨胀幂等项。
       if (raw === null) {
         state = normalizeState(options.initialState ? structuredClone(options.initialState) : createEmptyState());
         await persist(state);
       } else {
         state = normalizeState(JSON.parse(raw));
+        let pruned = false;
+        for (const k of Object.keys(state.idempotencyKeys || {})) {
+          if (k.startsWith('cleanup.preview:')) {
+            delete state.idempotencyKeys[k];
+            pruned = true;
+          }
+        }
+        if (pruned) {
+          await persist(state).catch(() => {});
+        }
       }
       // 3. 刷新今日并同步处理栈（剔除失效引用、压入新待办）。
       state.today = localDateIso();
@@ -647,9 +657,10 @@ export function createLedgerStore(filePath, options = {}) {
         const key = `${ref.kind}:${ref.id}`;
         if (!stackMetaByKey[key]) stackMetaByKey[key] = stackMeta(state, ref);
       });
-      // 3. 组装完整快照（浅拷贝顶层，集合数组引用共享——Client 只读消费）。
+      // 3. 组装完整快照（剔除仅供 Host 幂等去重使用的 idempotencyKeys，避免数 MB 内部缓存随快照/SSE 反复传输）。
+      const { idempotencyKeys: _omitIdempotency, ...publicState } = state;
       return {
-        ...state,
+        ...publicState,
         stackMetaByKey,
         metrics: computeMetrics(state),
         contextPreview: buildSecretaryContext(state),
@@ -668,9 +679,15 @@ export function createLedgerStore(filePath, options = {}) {
      * @returns {Promise<{state:object,result:*}>} 变更后的 state 与 mutator 返回值。
      * @throws {Error} VERSION_CONFLICT / mutator 抛出的业务错误 / fs 落盘错误。
      */
-    async mutate(mutatorFn, meta = {}) {
+    mutate(mutatorFn, meta = {}) {
       // 1. dispose 调用后同步拒绝新入队变更；已排队的在途变更允许自然排空，避免热重载时抛未捕获异常。
-      if (disposed) throw new Error('store 已 dispose，拒绝新的变更');
+      //    拒绝 promise 先自挂 no-op catch：await 的调用方仍能拿到真实错误，但 fire-and-forget 的调用
+      //    不会再把 unhandledRejection 冒泡到主包 failLoud 兕底、拉死整个 web 进程（2026-12-02/05 崩溃根因）。
+      if (disposed) {
+        const rejected = Promise.reject(new Error('store 已 dispose，拒绝新的变更'));
+        rejected.catch(() => {});
+        return rejected;
+      }
       // 2. 把本次变更排到写链尾部，保证并发 mutate 严格串行。
       const task = writeChain.then(async () => {
         // 2. 幂等重放：命中历史键直接返回原结果（不重复执行、不递增版本）。
@@ -725,6 +742,9 @@ export function createLedgerStore(filePath, options = {}) {
       });
       // 7. 写链尾指针吞掉本次 rejection，避免一次失败卡死后续所有 mutate。
       writeChain = task.catch(() => {});
+      // 8. 返回前给 task 自挂 no-op catch：await 的调用方照常拿到错误，fire-and-forget 的调用不会触发
+      //    全局 unhandledRejection 兕底（热重载 dispose 竞态的最后一道防线）。
+      task.catch(() => {});
       return task;
     },
 
