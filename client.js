@@ -1041,8 +1041,8 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
 }
 .ng-wk-strip-left, .ng-wk-strip-right { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
 .ng-wk-extras {
-  flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
-  padding: 9px 12px; background: var(--ng-surface);
+  flex: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 10px;
+  padding: 10px 12px; background: var(--ng-surface);
   border-bottom: var(--dsh-hairline-width, 1px) solid var(--ng-line-2);
 }
 .ng-wk-exbox {
@@ -1065,6 +1065,129 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   .ng-rail { border-left: 0; border-top: var(--dsh-hairline-width, 1px) solid var(--ng-line-2); min-height: 360px; height: auto; }
   .ng-dock-opts, .ng-grid2, .ng-persona-grid { grid-template-columns: 1fr; }
   .ng-biz-row { flex-direction: column; align-items: flex-start; }
+}
+
+/* ===================== 质感层（仅视觉，不改信息架构与交互逻辑） ===================== */
+.ng-root {
+  --ng-ease: cubic-bezier(.2, .7, .3, 1);
+  --ng-shadow-1: 0 1px 2px color-mix(in srgb, #000 12%, transparent);
+  --ng-shadow-2: 0 6px 18px -6px color-mix(in srgb, #000 28%, transparent);
+  --ng-shadow-3: 0 18px 42px -14px color-mix(in srgb, #000 46%, transparent);
+  --ng-hi: inset 0 1px 0 color-mix(in srgb, #fff 7%, transparent);
+}
+/* 统一的卡片材质：细边 + 顶缘高光 + 一级投影，hover 抬升，按压回落 */
+.ng-card, .ng-scard, .ng-run, .ng-node, .ng-dbox, .ng-topo-panel, .ng-insp-head,
+.ng-set-card, .ng-strat-card, .ng-rule-card, .ng-wk-exbox, .ng-ws-chip, .ng-clean-opt {
+  box-shadow: var(--ng-shadow-1), var(--ng-hi);
+}
+.ng-scard, .ng-run, .ng-node, .ng-clean-opt, .ng-wk-exbox {
+  transition: background var(--ds-transition-duration-fast, .12s) var(--ng-ease),
+    border-color var(--ds-transition-duration-fast, .12s) var(--ng-ease),
+    box-shadow .16s var(--ng-ease), transform .16s var(--ng-ease), opacity .14s;
+}
+.ng-scard:hover, .ng-run:hover, .ng-node:hover, .ng-wk-exbox:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--ng-shadow-2), var(--ng-hi);
+  border-color: var(--ng-line-3);
+}
+.ng-scard:active, .ng-run-row:active, .ng-node:active, .ng-wk-subbtn:active { transform: translateY(0) scale(.995); }
+.ng-scard.top { box-shadow: var(--ng-shadow-2), inset 3px 0 0 var(--ng-accent); }
+/* 状态色语义：左侧色条一眼区分 运行 / 待批 / 异常 / 警告 */
+.ng-scard:has(.ng-dot.error), .ng-run:has(.ng-dot.error), .ng-node:has(.ng-dot.error) { box-shadow: var(--ng-shadow-1), inset 3px 0 0 var(--ng-err); }
+.ng-scard:has(.ng-dot.warn), .ng-run:has(.ng-dot.warn), .ng-node:has(.ng-dot.warn) { box-shadow: var(--ng-shadow-1), inset 3px 0 0 var(--ng-warn); }
+.ng-scard:has(.ng-dot.run), .ng-run:has(.ng-dot.run), .ng-node:has(.ng-dot.run) { box-shadow: var(--ng-shadow-1), inset 3px 0 0 var(--ng-ok); }
+.ng-scard:has(.ng-tag.review), .ng-run:has(.ng-tag.review) { box-shadow: var(--ng-shadow-1), inset 3px 0 0 var(--ng-accent); }
+
+/* 排版：中文行高放松、数字等宽、小标题字距拉开 */
+.ng-root { text-rendering: optimizeLegibility; }
+.ng-dc, .ng-run-preview, .ng-biz-desc, .ng-scard-r2 { line-height: 1.68; }
+.ng-dh, .ng-wk-exk, .ng-mpick-group-hd { letter-spacing: .06em; }
+.ng-brand-name, .ng-set-title { letter-spacing: .02em; }
+.ng-summary, .ng-tab-cnt, .ng-badge, .ng-metric-pill, .ng-ctx-pct, .ng-scard-idx,
+.ng-prev-ln, .ng-date-btn, .ng-proj-stats, .ng-run-mline, .ng-px-chat-hsize {
+  font-variant-numeric: tabular-nums;
+}
+.ng-card-head { font-weight: 600; }
+.ng-view-scroll { padding: 22px 28px 40px; }
+
+/* 按钮按压与键盘焦点可见性 */
+.ng-root button:active:not(:disabled) { transform: translateY(.5px) scale(.985); }
+.ng-root button { transition: background var(--ds-transition-duration-fast, .1s) var(--ng-ease), color var(--ds-transition-duration-fast, .1s) var(--ng-ease), border-color var(--ds-transition-duration-fast, .1s) var(--ng-ease), transform .1s var(--ng-ease), box-shadow .14s var(--ng-ease); }
+.ng-root :focus-visible { outline: 2px solid var(--ng-accent); outline-offset: 2px; }
+.ng-input:focus-visible, .ng-select:focus-visible, .ng-textarea:focus-visible { outline: none; }
+
+/* 细滚动条：轨道透明、拇指圆角、hover 提亮 */
+.ng-view-scroll, .ng-rail-scroll, .ng-later-list, .ng-prev-code-wrap, .ng-prev-img-wrap, .ng-modal, .ng-dc, .ng-mpick-groups {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ng-line-3) transparent;
+}
+.ng-view-scroll::-webkit-scrollbar, .ng-rail-scroll::-webkit-scrollbar, .ng-later-list::-webkit-scrollbar,
+.ng-prev-code-wrap::-webkit-scrollbar, .ng-modal::-webkit-scrollbar, .ng-dc::-webkit-scrollbar, .ng-mpick-groups::-webkit-scrollbar { width: 8px; height: 8px; }
+.ng-view-scroll::-webkit-scrollbar-thumb, .ng-rail-scroll::-webkit-scrollbar-thumb, .ng-later-list::-webkit-scrollbar-thumb,
+.ng-prev-code-wrap::-webkit-scrollbar-thumb, .ng-modal::-webkit-scrollbar-thumb, .ng-dc::-webkit-scrollbar-thumb, .ng-mpick-groups::-webkit-scrollbar-thumb {
+  border-radius: 999px; background: var(--ng-line-3); border: 2px solid transparent; background-clip: padding-box;
+}
+.ng-view-scroll::-webkit-scrollbar-thumb:hover, .ng-rail-scroll::-webkit-scrollbar-thumb:hover, .ng-modal::-webkit-scrollbar-thumb:hover,
+.ng-prev-code-wrap::-webkit-scrollbar-thumb:hover, .ng-dc::-webkit-scrollbar-thumb:hover, .ng-mpick-groups::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ng-accent) 55%, var(--ng-line-3)); background-clip: padding-box;
+}
+
+/* 空态友好化：虚线框更轻、留白更足、说明文字降噪 */
+.ng-empty-box {
+  padding: 52px 28px; gap: 14px; border-color: color-mix(in srgb, var(--ng-line-2) 70%, transparent);
+  background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--ng-accent) 6%, transparent), transparent 70%);
+}
+.ng-empty-box .ng-muted, .ng-empty { line-height: 1.7; }
+.ng-empty { padding: 40px 18px; }
+
+/* Toast / 弹层质感（保留 :empty 兜底，避免灰胶囊回归） */
+.ng-toast {
+  padding: 9px 18px; font-weight: 500;
+  border: 1px solid color-mix(in srgb, var(--ng-accent) 42%, transparent);
+  box-shadow: var(--ng-shadow-3), 0 0 0 4px color-mix(in srgb, var(--ng-accent) 10%, transparent);
+  animation: ng-toast-in .2s var(--ng-ease);
+}
+@keyframes ng-toast-in { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.ng-modal { border: 1px solid var(--ng-line-2); box-shadow: var(--ng-shadow-3); animation: ng-modal-in .18s var(--ng-ease); }
+@keyframes ng-modal-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
+.ng-modal-head { font-weight: 600; }
+
+/* 像素殿 dock 面板：头部渐变、分隔条发光、卡片层次与像素 HUD 一致 */
+.ng-px-dock {
+  box-shadow: -1px 0 0 var(--ng-line-2), -18px 0 44px -20px color-mix(in srgb, #000 55%, transparent);
+}
+.ng-px-dock-head {
+  padding: 7px 8px 7px 12px; gap: 8px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ng-accent, #eab95c) 20%, transparent), color-mix(in srgb, var(--ng-accent, #eab95c) 8%, transparent));
+}
+.ng-px-chat-hname { font-size: 12px; letter-spacing: .08em; }
+.ng-px-chat-hbtn { border-radius: 7px; transition: background .12s var(--ng-ease), color .12s var(--ng-ease), border-color .12s var(--ng-ease); }
+.ng-px-dock-resizer { transition: background .15s var(--ng-ease), box-shadow .15s var(--ng-ease); }
+.ng-px-dock-resizer:hover, .ng-px-dock.is-resizing .ng-px-dock-resizer {
+  box-shadow: 0 0 12px color-mix(in srgb, var(--ng-accent, #eab95c) 55%, transparent);
+}
+.ng-px-launcher { border-radius: 18px; box-shadow: var(--ng-shadow-3), var(--ng-hi); }
+.ng-px-launcher:active { transform: translateY(-50%) scale(.96); }
+.ng-wk-strip {
+  padding: 7px 12px; min-height: 40px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ng-accent) 18%, var(--ng-surface)), color-mix(in srgb, var(--ng-accent) 9%, var(--ng-surface)));
+}
+.ng-wk-exbox { border-radius: var(--ng-radius-md); }
+.ng-wk-subbtn { border-radius: 8px; }
+.ng-wk-subbtn-row > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ng-wk-subbtn.active { box-shadow: inset 2px 0 0 var(--ng-accent); }
+.ng-iso-chip, .ng-iso-bub, .ng-iso-proptip, .ng-iso-toast { box-shadow: 0 6px 18px -4px rgba(0, 0, 0, .55); }
+.ng-iso-chip { transition: border-color .14s var(--ng-ease), box-shadow .14s var(--ng-ease); }
+.ng-iso-tag { transition: transform .16s var(--ng-ease); }
+
+/* 动效兜底：用户要求减少动效时全部收敛为瞬时 */
+@media (prefers-reduced-motion: reduce) {
+  .ng-root, .ng-root *, .ng-root *::before, .ng-root *::after {
+    animation-duration: .001ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important; scroll-behavior: auto !important;
+  }
+  .ng-attn-pulse, .ng-attn-dot, .ng-sidebar-attn-dot { animation: none !important; }
+  .ng-scard:hover, .ng-run:hover, .ng-node:hover, .ng-wk-exbox:hover { transform: none; }
 }
 `;
 
@@ -4751,12 +4874,18 @@ NeigeClient.Toast = function Toast() {
 
     c.restore();
 
-    // 4.7 氛围色调与边缘暗角。
+    // 4.7 氛围色调、顶部柔光与边缘暗角。
     c.fillStyle = tm.tint;
     c.fillRect(0, 0, vw, vh);
+    // 4.7.1 顶部自上而下的柔光带：让墙面与人物上缘吃到一层环境光，避免整幅画面发平。
+    const key = c.createLinearGradient(0, 0, 0, vh * 0.55);
+    key.addColorStop(0, isEmp ? 'rgba(255, 226, 170, 0.10)' : 'rgba(190, 220, 255, 0.08)');
+    key.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    c.fillStyle = key;
+    c.fillRect(0, 0, vw, vh * 0.55);
     const vig = c.createRadialGradient(vw * 0.5, vh * 0.48, Math.min(vw, vh) * 0.36, vw * 0.5, vh * 0.5, Math.max(vw, vh) * 0.80);
     vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(1, 'rgba(0,0,0,0.34)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.28)');
     c.fillStyle = vig;
     c.fillRect(0, 0, vw, vh);
     c.restore();

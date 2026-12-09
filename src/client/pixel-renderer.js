@@ -1349,12 +1349,18 @@
 
     c.restore();
 
-    // 4.7 氛围色调与边缘暗角。
+    // 4.7 氛围色调、顶部柔光与边缘暗角。
     c.fillStyle = tm.tint;
     c.fillRect(0, 0, vw, vh);
+    // 4.7.1 顶部自上而下的柔光带：让墙面与人物上缘吃到一层环境光，避免整幅画面发平。
+    const key = c.createLinearGradient(0, 0, 0, vh * 0.55);
+    key.addColorStop(0, isEmp ? 'rgba(255, 226, 170, 0.10)' : 'rgba(190, 220, 255, 0.08)');
+    key.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    c.fillStyle = key;
+    c.fillRect(0, 0, vw, vh * 0.55);
     const vig = c.createRadialGradient(vw * 0.5, vh * 0.48, Math.min(vw, vh) * 0.36, vw * 0.5, vh * 0.5, Math.max(vw, vh) * 0.80);
     vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(1, 'rgba(0,0,0,0.34)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.28)');
     c.fillStyle = vig;
     c.fillRect(0, 0, vw, vh);
     c.restore();
