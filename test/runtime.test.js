@@ -728,7 +728,7 @@ test('启动对账发现活跃任务中断后自动交首辅接手重排，且�
   assert.equal(selectedModels[0].model, 'Mock-Model');
 });
 
-test('Worker 周期工具死循环与步数上限硬熔断，且正确格式化对象形 turn/end 报错不出现 [object Object]', async t => {
+test('Worker 工具重复与步数上限只记软提醒不中止，且正确格式化对象形 turn/end 报错不出现 [object Object]', async t => {
   const runtime = await createRuntime({ manualDelivery: true });
   t.after(runtime.cleanup);
   const cancelled = [];
@@ -745,7 +745,7 @@ test('Worker 周期工具死循环与步数上限硬熔断，且正确格式化�
   const tools = buildSecretaryTools(runtime.store, wm, runtime.ctx);
   const dispatchTool = tools.find(item => item.name === 'neige_dispatch_task');
 
-  // 1. 周期工具死循环（launch_app -> get_window_state -> kill_app 重复 6 轮）必须立刻熔断 cancel。
+  // 1. 周期工具重复（launch_app -> get_window_state -> kill_app 重复 6 轮）只记软提醒，不得 cancel 或改状态。
   const d1 = await dispatchTool.execute({ title: '防死循环测试', desc: '只读盘点', cwd: 'D:/Dev/loop' }, {});
   const run1 = runtime.store.getState().runs.find(r => r.id === d1.data.run.id);
   runtime.host.emitSession(run1.sessionId, 'turn/start', { turn: 1 });
@@ -754,11 +754,9 @@ test('Worker 周期工具死循环与步数上限硬熔断，且正确格式化�
     runtime.host.emitSession(run1.sessionId, 'tool/call', { turn: 1, name: 'cua_driver_native__get_window_state' });
     runtime.host.emitSession(run1.sessionId, 'tool/call', { turn: 1, name: 'cua_driver_native__kill_app' });
   }
-  assert.equal(cancelled.length, 1, '连续 6 轮重复 3-工具周期必须立刻 cancel 止损');
-  runtime.host.emitSession(run1.sessionId, 'turn/end', { turn: 1, reason: { kind: 'aborted' } });
-  await waitFor(() => runtime.store.getState().runs.find(r => r.id === run1.id).status === 'error');
+  assert.equal(cancelled.length, 0, '熔断已取消：工具重复只记 warning，不得 cancel 回合');
   const r1After = runtime.store.getState().runs.find(r => r.id === run1.id);
-  assert.match(r1After.errorDetail, /周期死循环熔断/);
+  assert.equal(r1After.status, 'paused', '工具重复只记软提醒，不得把运行状态改成 error/中断');
 
   // 2. 对象形 429 RATE_LIMIT 错误正确提取 message 与 code，绝不出现 [object Object]。
   const d2 = await dispatchTool.execute({ title: '报错格式化测试', desc: '检查 429', cwd: 'D:/Dev/err' }, {});

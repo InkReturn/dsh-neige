@@ -60,7 +60,7 @@ function formatTurnEndError(reason) {
  * 检测当前回合工具调用序列是否陷入机械死循环（单一工具连续重复，或 2~3 工具周期连续重复）。
  * @param {string[]} recentTools 当前回合按时间顺序记录的近期工具名列表。
  * @param {{singleToolRepeatLimit?:number,cycleToolRepeatRounds?:number}} [limits] 可选策略阈值覆盖。
- * @returns {string|null} 命中死循环时返回可读熔断原因；正常返回 null。
+ * @returns {string|null} 命中疑似跑飞时返回可读软提醒文案；正常返回 null。
  */
 function detectToolLoop(recentTools, limits = {}) {
   const singleLimit = Number.isFinite(Number(limits.singleToolRepeatLimit)) ? Number(limits.singleToolRepeatLimit) : SINGLE_TOOL_REPEAT_LIMIT;
@@ -70,7 +70,7 @@ function detectToolLoop(recentTools, limits = {}) {
   if (n >= singleLimit) {
     const tail = recentTools.slice(-singleLimit);
     if (tail.every(name => name === tail[0])) {
-      return `触发工具死循环熔断：连续重复调用 ${tail[0]} 达 ${singleLimit} 次，已强制中止止损`;
+      return `疑似跑飞提醒：连续重复调用 ${tail[0]} 达 ${singleLimit} 次（仅记录 warning，不中止回合）`;
     }
   }
   // 2. 检测长度 2~3 的固定工具序列连续重复 >= cycleRounds 轮（如 launch_app -> get_window_state -> kill_app）。
@@ -87,7 +87,7 @@ function detectToolLoop(recentTools, limits = {}) {
       if (tail[i] !== pattern[i % period]) { matched = false; break; }
     }
     if (matched) {
-      return `触发周期死循环熔断：连续 ${cycleRounds} 轮重复执行「${pattern.join(' → ')}」，已强制中止防耗尽额度`;
+      return `疑似跑飞提醒：连续 ${cycleRounds} 轮重复执行「${pattern.join(' → ')}」（仅记录 warning，不中止回合）`;
     }
   }
   return null;
@@ -568,16 +568,23 @@ export function createWorkerManager(ctx, store, options = {}) {
     workerDisposersByRunId.set(run.id, cleanupWorker);
     track(agentCtx.effect?.(() => cleanupWorker, 'neige:worker-scoped-runtime'));
 
-    /** 触发防跑飞熔断：立即取消当前 Worker 回合，防止死循环耗尽套餐额度。 */
-    const triggerCircuitBreaker = (reasonText) => {
-      if (circuitBreakReason) return;
-      circuitBreakReason = reasonText;
+    /** 软提醒去重键：同一提醒文案只记一条 trace，避免刷屏。 */
+    let lastRunawayWarnKey = '';
+    /**
+     * 记录疑似跑飞软提醒：只写一条 warning trace 与热遥测，绝不中止 Worker 回合。
+     * @param {string} reasonText 可读提醒文案，空串直接忽略。
+     * @returns {void} 无返回值。
+     */
+    const warnRunawayRisk = (reasonText) => {
+      // 1. 空文案或与上一条完全相同时跳过，避免同一提醒反复刷 trace。
+      if (!reasonText || lastRunawayWarnKey === reasonText) return;
+      lastRunawayWarnKey = reasonText;
+      // 2. 只在热遥测与 trace 里记一条 warning，不影响回合继续执行。
       updateHotTelemetry(run.id, {
         stepNote: reasonText,
         lastActive: '刚刚',
-        traceEntry: { type: 'host/circuit-break', reason: reasonText },
+        traceEntry: { type: 'host/runaway-warning', reason: reasonText },
       });
-      try { agent.cancel?.({ kind: 'user' }); } catch { /* 忽略取消瞬时错 */ }
     };
 
     // 3.0 补装官方模型切换感知（确保原地换模后 Worker 能收到宿主标准 modelSwitchNotice）。
@@ -832,6 +839,7 @@ export function createWorkerManager(ctx, store, options = {}) {
         turnSteps = 0;
         recentTools = [];
         circuitBreakReason = null;
+        lastRunawayWarnKey = '';
         void appendTrace(run.id, 'turn/start', { turn: data.turn });
         return;
       }
@@ -881,7 +889,7 @@ export function createWorkerManager(ctx, store, options = {}) {
         const stepLimit = options.maxStepsPerTurn ?? wpNow.maxStepsPerTurn ?? maxStepsPerTurn;
         turnSteps += 1;
         if (turnSteps >= stepLimit) {
-          triggerCircuitBreaker(`触发单回合步数上限熔断（已达 ${turnSteps} 步），已强制中止防耗尽额度`);
+          warnRunawayRisk(`单回合步数已达 ${turnSteps} 步（预警阈值 ${stepLimit}）：仅记录提醒，不中止回合，请自行判断是否收尾`);
         }
         updateHotTelemetry(run.id, {
           observed: observed || prevHot?.observed,
@@ -942,7 +950,7 @@ export function createWorkerManager(ctx, store, options = {}) {
             singleToolRepeatLimit: wpNow.singleToolRepeatLimit,
             cycleToolRepeatRounds: wpNow.cycleToolRepeatRounds,
           });
-          if (loopReason) triggerCircuitBreaker(loopReason);
+          if (loopReason) warnRunawayRisk(loopReason);
         }
         updateHotTelemetry(run.id, {
           stepNote: `调用工具：${data.name || ''}`,
