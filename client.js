@@ -7215,9 +7215,10 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
           onBlurCapture: () => setFocused(false),
           onMouseDown: (e) => {
             // 兜底缩放：即使原生输入区盖住右下角把手，按在窗口右下 26px 角区也直接进入缩放
+            // （角区内的按钮/输入框等可交互控件优先，避免抢掉发送键）
             if (!shownRect) return;
             const t = e.target;
-            if (t?.closest?.('.ng-px-chat-head, .ng-px-chat-resize')) return;
+            if (t?.closest?.('button, input, textarea, a, select, [contenteditable="true"], .ng-px-chat-head, .ng-px-chat-resize')) return;
             const r = e.currentTarget.getBoundingClientRect();
             if (r.right - e.clientX <= 26 && r.bottom - e.clientY <= 26) startChatDrag(e, 'resize');
           },
