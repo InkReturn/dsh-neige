@@ -114,13 +114,50 @@
   ];
 
   NeigeClient.DEFAULT_PIXEL_PREFS = {
-    dock: 'side',        // 默认右浮书案：对话区全高可长期输入，像素世界铺满左侧整块主区
+    chatOpen: false,     // 默认收起为悬浮 icon：像素殿首屏只留一枚可点击的秘书图标，点开才出聊天窗
+    chatRect: null,      // 聊天窗自由几何 {x,y,w,h}（相对 .ng-stage 左上角的像素值）；null = 首次按右下角自动落位
     theme: 'auto',
     timeOfDay: 0,        // 0 深夜暖灯 | 1 晚霞朝晖 | 2 晴朗白昼
     frame: 'modern',     // 'modern' | 'pixel'
     secretarySkin: 'default', // 'default' | 'ol-heisi' | 'whale'
     customBg: '',
     customAccent: '',
+  };
+
+  NeigeClient.CHAT_RECT_LIMITS = {
+    minW: 320,   // 聊天窗最窄：再窄原生输入框与发送按钮会被挤成两行
+    minH: 240,   // 聊天窗最矮：至少保留 3 行消息 + 完整输入区
+    edge: 8,     // 与舞台四边的最小留白，避免贴死边框挡住滚动条
+  };
+
+  /**
+   * 归一化聊天窗自由几何：首次自动落位、越界回弹、最小尺寸与最大值钳制。
+   * @param {{x:number,y:number,w:number,h:number}|null} rect 持久化的窗口几何；x/y 为相对舞台左上角坐标，w/h 为宽高，单位均为 px。
+   * @param {{w:number,h:number}} view 当前舞台可视区尺寸（px）；宽或高过小表示尚未测量，返回 null 交由 CSS 兜底落位。
+   * @returns {{x:number,y:number,w:number,h:number}|null} 钳制后的整数几何；舞台未测量时返回 null。
+   */
+  NeigeClient.normalizeChatRect = function normalizeChatRect(rect, view) {
+    // 1. 舞台尚未测量出尺寸时不做几何计算，交给 CSS 默认右下角落位，避免首帧闪跳。
+    const vw = Math.max(0, Math.round(Number(view?.w) || 0));
+    const vh = Math.max(0, Math.round(Number(view?.h) || 0));
+    if (vw < 240 || vh < 200) return null;
+    const lim = NeigeClient.CHAT_RECT_LIMITS;
+
+    // 2. 尺寸：不超过舞台可视区，也不低于最小可用尺寸（记忆值非法时用默认宽高）。
+    const maxW = Math.max(lim.minW, vw - lim.edge * 2);
+    const maxH = Math.max(lim.minH, vh - lim.edge * 2);
+    const hasRect = Boolean(rect) && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(Number(rect[k])));
+    const wantW = hasRect ? Number(rect.w) : Math.min(460, vw * 0.46);
+    const wantH = hasRect ? Number(rect.h) : Math.max(lim.minH, vh - 96);
+    const w = Math.min(maxW, Math.max(lim.minW, Math.round(wantW)));
+    const h = Math.min(maxH, Math.max(lim.minH, Math.round(wantH)));
+
+    // 3. 位置：有记忆值就用记忆值，否则默认贴右下；随后整体钳回可视区，防止换分辨率后窗口跑到屏幕外。
+    const wantX = hasRect ? Number(rect.x) : vw - w - lim.edge * 2;
+    const wantY = hasRect ? Number(rect.y) : Math.max(lim.edge * 2, Math.min(64, vh - h - lim.edge * 2));
+    const x = Math.min(Math.max(lim.edge, wantX), Math.max(lim.edge, vw - w - lim.edge));
+    const y = Math.min(Math.max(lim.edge, wantY), Math.max(lim.edge, vh - h - lim.edge));
+    return { x: Math.round(x), y: Math.round(y), w, h };
   };
 
   /**
@@ -134,8 +171,14 @@
       const raw = localStorage.getItem('neige:pixelPrefs:v5');
       if (!raw) return { ...def };
       const p = JSON.parse(raw);
+      // 聊天窗几何：四项都是有限数字才认；否则当作没有记忆值（首次自动落位）。
+      const rawRect = p && typeof p.chatRect === 'object' && p.chatRect ? p.chatRect : null;
+      const rectOk = Boolean(rawRect) && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(Number(rawRect[k])));
       return {
-        dock: p.dock === 'bottom' ? 'bottom' : 'side',
+        chatOpen: p.chatOpen === true,
+        chatRect: rectOk
+          ? { x: Math.round(Number(rawRect.x)), y: Math.round(Number(rawRect.y)), w: Math.round(Number(rawRect.w)), h: Math.round(Number(rawRect.h)) }
+          : null,
         theme: NeigeClient.PIXEL_THEME_PRESETS.some((x) => x.id === p.theme) ? p.theme : def.theme,
         timeOfDay: [0, 1, 2].includes(Number(p.timeOfDay)) ? Number(p.timeOfDay) : 0,
         frame: p.frame === 'pixel' ? 'pixel' : 'modern',

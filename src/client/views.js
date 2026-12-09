@@ -861,6 +861,102 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
     };
   }, [secAttention?.id, secAttention?.kind, L.attentionQuestion, L.attentionPing]);
 
+  // ===== 像素殿自由聊天窗：默认收起为贴边 icon，点开后可整窗拖动 / 右下角缩放，几何与开合持久化 =====
+  const prefsRef = useRef(pixelPrefs);
+  prefsRef.current = pixelPrefs;
+  const stageRef = useRef(null);
+  const liveRectRef = useRef(null);
+  const dragRef = useRef(null);
+  const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
+  const [liveRect, setLiveRect] = useState(null);
+  const pixelChatOpen = pixelPrefs.chatOpen === true;
+  const chatRect = NeigeClient.normalizeChatRect(pixelPrefs.chatRect, stageSize);
+  const shownRect = liveRect || chatRect;
+
+  /**
+   * 把某一版窗口几何写回偏好并落 localStorage（拖拽/缩放结束后才调用，避免每帧写盘）。
+   * @param {{x:number,y:number,w:number,h:number}|null} next 归一化后的窗口几何；null 表示恢复默认右下落位。
+   * @returns {void}
+   */
+  const commitChatRect = (next) => updatePixelPrefs({ ...prefsRef.current, chatRect: next });
+
+  /**
+   * 切换聊天窗开合（收起时舞台只留一枚贴边悬浮 icon）。
+   * @param {boolean} open true 展开聊天窗，false 收起为 icon。
+   * @returns {void}
+   */
+  const setChatOpen = (open) => updatePixelPrefs({ ...prefsRef.current, chatOpen: Boolean(open) });
+
+  /** 复位窗口到右下角默认尺寸（标题栏双击或 ⤢ 按钮触发）。 */
+  const resetChatRect = () => { liveRectRef.current = null; setLiveRect(null); commitChatRect(null); };
+
+  /** 拖拽/缩放过程中实时更新几何：统一走 normalizeChatRect 做视口钳制与最小尺寸限制。 */
+  const onChatDragMove = (e) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    const b = d.base;
+    const next = d.mode === 'resize'
+      ? NeigeClient.normalizeChatRect({ x: b.x, y: b.y, w: b.w + dx, h: b.h + dy }, stageSize)
+      : NeigeClient.normalizeChatRect({ x: b.x + dx, y: b.y + dy, w: b.w, h: b.h }, stageSize);
+    if (next) {
+      liveRectRef.current = next;
+      setLiveRect(next);
+    }
+  };
+
+  /** 结束拖拽：移除全局监听、落盘几何、清掉临时态。 */
+  const onChatDragEnd = () => {
+    const hadRect = Boolean(liveRectRef.current);
+    const finalRect = liveRectRef.current;
+    dragRef.current = null;
+    liveRectRef.current = null;
+    window.removeEventListener('mousemove', onChatDragMove);
+    window.removeEventListener('mouseup', onChatDragEnd);
+    setLiveRect(null);
+    if (hadRect) commitChatRect(finalRect);
+  };
+
+  /**
+   * 开始拖动或缩放聊天窗。
+   * @param {MouseEvent} e 标题栏或右下角把手上的按下事件。
+   * @param {'move'|'resize'} mode move=整窗平移，resize=改宽高。
+   * @returns {void}
+   */
+  const startChatDrag = (e, mode) => {
+    if (e.button !== 0 || !shownRect) return;
+    e.preventDefault();
+    dragRef.current = { mode, startX: e.clientX, startY: e.clientY, base: { ...shownRect } };
+    window.addEventListener('mousemove', onChatDragMove);
+    window.addEventListener('mouseup', onChatDragEnd);
+  };
+
+  // 舞台尺寸变化（改窗口、开合右栏）时重算落位，保证窗口始终钳在可视区内。
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return undefined;
+    const sync = () => {
+      const r = el.getBoundingClientRect();
+      setStageSize((prev) => (prev.w === Math.round(r.width) && prev.h === Math.round(r.height)
+        ? prev
+        : { w: Math.round(r.width), h: Math.round(r.height) }));
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', sync);
+      return () => window.removeEventListener('resize', sync);
+    }
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [view, pixelChatOpen]);
+
+  // 收起态 icon 的角标：有反问/奏报优先提示，其次异常数。
+  const launcherBadge = secAttention
+    ? (secAttention.kind === 'question' ? '问' : '报')
+    : (m.errorCount > 0 ? String(m.errorCount) : null);
+
   const stageClass = isPixelView ? 'ng-stage is-pixel-immersive' : 'ng-stage';
   const showAttentionBanner = Boolean(secAttention) && (view !== 'chat' && !(isPixelView && !activeWorkerInPixel));
   const jumpToSecretary = () => {
@@ -915,9 +1011,20 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
     h(NeigeClient.AttentionBanner, { snapshot, act, visible: showAttentionBanner, onGoChat: jumpToSecretary }),
 
     h('div', { className: 'ng-body-grid' },
-      h('section', { className: stageClass },
+      h('section', { className: stageClass, ref: stageRef },
+        // 收起态：整片舞台只留一枚贴边悬浮 icon，点它展开聊天窗；展开后再点「收起吸边」收回。
+        isPixelView && !pixelChatOpen ? h('button', {
+          type: 'button',
+          className: 'ng-px-launcher',
+          title: `${L.secretary} · 点击展开御书房对话面板（再点收起）`,
+          'aria-label': `展开${L.secretary}对话面板`,
+          onClick: () => setChatOpen(true),
+        },
+          h(NeigeClient.SealIcon, { persona, size: 28 }),
+          launcherBadge ? h('span', { className: 'ng-px-launcher-badge' }, launcherBadge) : null) : null,
+
         // 独立「像素厅 / 像素殿」专页：整块主区铺满 2.5D 等距活世界，没有任何生硬分屏割裂线！
-        isPixelView ? h(NeigeClient.PixelWorldStage, {
+        isPixelView && pixelChatOpen ? h(NeigeClient.PixelWorldStage, {
           snapshot,
           persona,
           secretaryBusy,
@@ -945,14 +1052,58 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
           onOpenCleanup: () => openCleanup({ scope: 'all' }),
         }) : null,
 
-        // 原生对话容器：在普通「对话」页 100% 铺满；在「像素厅 / 像素殿」页化作同色温毛玻璃浮窗（右浮书案 / 底浮沉浸），主秘书会话单实例保活！
+        // 原生对话容器：在普通「对话」页 100% 铺满；在「像素厅 / 像素殿」页化作可自由拖动缩放的毛玻璃浮窗。
         h('div', {
-          className: isPixelView ? `ng-px-chat-float dock-${pixelPrefs.dock || 'side'}` : 'ng-chat-host',
-          'data-hidden': !isChatOrPixel ? 'true' : 'false',
+          className: isPixelView ? 'ng-px-chat-float' : 'ng-chat-host',
+          'data-hidden': (!isChatOrPixel || (isPixelView && !pixelChatOpen)) ? 'true' : 'false',
+          'data-geo': isPixelView && shownRect ? '1' : undefined,
+          'data-busy': liveRect ? '1' : undefined,
           'data-px-theme': isPixelView ? pixelChatThemeId : undefined,
           'data-px-frame': isPixelView ? pixelPrefs.frame : undefined,
-          style: isPixelView ? pixelChatVars : undefined,
+          style: isPixelView
+            ? {
+              ...pixelChatVars,
+              ...(shownRect
+                ? { left: `${shownRect.x}px`, top: `${shownRect.y}px`, width: `${shownRect.w}px`, height: `${shownRect.h}px` }
+                : null),
+            }
+            : undefined,
         },
+          // 自由窗口标题栏：按住整体拖动（钳在舞台内），双击复位右下默认位，右侧两个按钮复位/收起。
+          isPixelView ? h('div', {
+            className: 'ng-px-chat-head',
+            onMouseDown: (e) => startChatDrag(e, 'move'),
+            onDoubleClick: resetChatRect,
+            title: '按住拖动窗口位置 · 双击复位',
+          },
+            h('span', { className: 'ng-px-chat-grip', 'aria-hidden': true }, '⠿'),
+            h('span', { className: 'ng-px-chat-hname' }, L.secretary),
+            h('span', { className: 'ng-px-chat-hsize' }, shownRect ? `${shownRect.w}×${shownRect.h}` : ''),
+            h('span', {
+              className: 'ng-px-chat-hbtns',
+              onMouseDown: (e) => e.stopPropagation(),
+              onDoubleClick: (e) => e.stopPropagation(),
+            },
+              h('button', {
+                type: 'button',
+                className: 'ng-px-chat-hbtn',
+                title: '复位到右下角默认大小',
+                onClick: resetChatRect,
+              }, '⤢'),
+              h('button', {
+                type: 'button',
+                className: 'ng-px-chat-hbtn',
+                title: '收起为悬浮图标',
+                onClick: () => setChatOpen(false),
+              }, '—'))) : null,
+
+          // 右下角缩放把手：按住拖拽改宽高，最小/最大尺寸由 normalizeChatRect 统一钳制。
+          isPixelView ? h('div', {
+            className: 'ng-px-chat-resize',
+            title: '拖拽缩放窗口大小',
+            onMouseDown: (e) => startChatDrag(e, 'resize'),
+          }) : null,
+
           h('div', { className: 'ng-chat-host', 'data-hidden': Boolean(activeWorkerInPixel) ? 'true' : 'false' },
             sessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
               ? h(SessionProvider, { session: sessionRef }, renderSlot('neige.conversation', {}))

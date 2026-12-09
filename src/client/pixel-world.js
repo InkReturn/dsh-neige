@@ -269,19 +269,17 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
     const overlapX = Math.min(fr.right, cr.right) - Math.max(fr.left, cr.left);
     const overlapY = Math.min(fr.bottom, cr.bottom) - Math.max(fr.top, cr.top);
     if (overlapX <= 0 || overlapY <= 0) return base;
-    const isBottom = float.classList.contains('dock-bottom');
-    const isSide = float.classList.contains('dock-side');
-    if (isBottom) return { ...base, bottom: Math.max(0, cr.bottom - fr.top) + 10 };
-    if (isSide) {
-      const safeRight = Math.min(Math.max(0, cr.right - fr.left), Math.round(cr.width * 0.45));
-      const safeLeft = Math.min(Math.max(0, fr.right - cr.left), Math.round(cr.width * 0.45));
-      if (fr.left - cr.left >= cr.right - fr.right) return { ...base, right: safeRight + 10 };
-      return { ...base, left: safeLeft + 10 };
-    }
-    if (fr.width / Math.max(1, cr.width) > 0.55 && fr.height / Math.max(1, cr.height) < 0.62) {
-      return { ...base, bottom: Math.max(0, cr.bottom - fr.top) + 10 };
-    }
-    return { ...base, right: Math.min(Math.max(0, cr.right - fr.left), Math.round(cr.width * 0.45)) + 10 };
+    // 3. 自由窗口（可拖拽缩放）：按浮窗遮挡最少的方向让出可视区，世界自动避让，不被人挡在窗下面。
+    const capW = Math.round(cr.width * 0.45);
+    const capH = Math.round(cr.height * 0.55);
+    const insetByEdge = {
+      left: Math.min(Math.max(0, fr.right - cr.left), capW),
+      right: Math.min(Math.max(0, cr.right - fr.left), capW),
+      top: Math.min(Math.max(0, fr.top - cr.top), capH),
+      bottom: Math.min(Math.max(0, cr.bottom - fr.top), capH),
+    };
+    const nearestEdge = Object.keys(insetByEdge).reduce((best, k) => (insetByEdge[k] < insetByEdge[best] ? k : best), 'right');
+    return { ...base, [nearestEdge]: insetByEdge[nearestEdge] + 10 };
   };
 
   const computeFreeArea = (vw, vh, ins) => {
@@ -366,7 +364,7 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
     const st = simRef.current;
     st.insetsDirty = true;
     st.fitDirty = true;
-  }, [prefs?.dock, prefs?.frame, floor.worldW, floor.wallTopY, floor.southY]);
+  }, [prefs?.chatOpen, prefs?.chatRect, prefs?.frame, floor.worldW, floor.wallTopY, floor.southY]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -382,7 +380,7 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
     if (float) ro.observe(float);
     window.addEventListener('resize', mark);
     return () => { ro.disconnect(); window.removeEventListener('resize', mark); };
-  }, [prefs?.dock]);
+  }, [prefs?.chatOpen, prefs?.chatRect]);
 
   // 4. 同步账本演员到上方工位 Pod 与下方御前汇报毯。
   useEffect(() => {
@@ -1057,14 +1055,10 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
         }, tmLabel),
         h('button', {
           type: 'button',
-          className: `ng-iso-pbtn${prefs.dock === 'bottom' ? ' active' : ''}`,
-          onClick: () => patchPrefs({ dock: 'bottom' }),
-        }, '底浮御览'),
-        h('button', {
-          type: 'button',
-          className: `ng-iso-pbtn${prefs.dock === 'side' ? ' active' : ''}`,
-          onClick: () => patchPrefs({ dock: 'side' }),
-        }, '右浮书案'),
+          className: 'ng-iso-pbtn',
+          title: '收起聊天窗，只留一枚悬浮图标（下次点图标再展开）',
+          onClick: () => patchPrefs({ chatOpen: false }),
+        }, '收起吸边'),
         h('button', {
           type: 'button',
           className: `ng-iso-pbtn${skinOpen ? ' active' : ''}`,

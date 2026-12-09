@@ -867,7 +867,7 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
 }
 .ng-px-color-pick input[type="color"] { width: 16px; height: 16px; padding: 0; border: 0; background: transparent; cursor: pointer; }
 
-/* 融合式原生对话毛玻璃浮层（右浮书案 / 底浮沉浸，局部 --dsw-* 二次皮肤隔离，绝不污染普通对话 Tab） */
+/* 融合式原生对话毛玻璃浮窗（自由拖拽 + 右下角缩放，局部 --dsw-* 二次皮肤隔离，绝不污染普通对话 Tab） */
 .ng-px-chat-float {
   position: absolute; z-index: 16;
   display: flex; flex-direction: column; overflow: hidden;
@@ -880,12 +880,66 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   transition: background-color .2s ease, border-color .2s ease, box-shadow .2s ease;
 }
 .ng-px-chat-float[data-hidden="true"] { display: none; }
-.ng-px-chat-float.dock-side {
-  top: 56px; right: 14px; bottom: 14px; width: min(430px, 39%);
+/* 舞台尚未测量出尺寸时的兜底几何：先按右下角落位，量到尺寸后由内联 left/top/width/height 接管 */
+.ng-px-chat-float:not([data-geo="1"]) {
+  right: 16px; top: 60px; bottom: 16px; width: min(460px, 46%);
 }
-.ng-px-chat-float.dock-bottom {
-  left: 50%; bottom: 14px; transform: translateX(-50%);
-  width: min(740px, calc(100% - 28px)); height: min(290px, 42%);
+.ng-px-chat-float[data-busy="1"] { transition: none; }
+
+/* 自由窗口标题栏：整条可按住拖动，右侧按钮区阻断拖拽避免误触 */
+.ng-px-chat-head {
+  flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 8px;
+  cursor: grab; user-select: none;
+  background: color-mix(in srgb, var(--ng-accent, #eab95c) 12%, transparent);
+  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(255, 205, 130, 0.16));
+}
+.ng-px-chat-float[data-busy="1"] .ng-px-chat-head { cursor: grabbing; }
+.ng-px-chat-grip { font-size: 11px; opacity: .5; letter-spacing: -1px; }
+.ng-px-chat-hname { flex: none; font-size: 11.5px; font-weight: 700; letter-spacing: .03em; }
+.ng-px-chat-hsize {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 10.5px/1 var(--ds-font-family-code); color: var(--dsw-alias-label-tertiary, var(--ng-muted));
+  opacity: .75;
+}
+.ng-px-chat-hbtns { flex: none; display: flex; align-items: center; gap: 2px; }
+.ng-px-chat-hbtn {
+  width: 20px; height: 20px; padding: 0; display: grid; place-items: center;
+  border: 1px solid transparent; border-radius: 6px; background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--ng-muted)); font-size: 12px; line-height: 1; cursor: pointer;
+}
+.ng-px-chat-hbtn:hover {
+  background: color-mix(in srgb, var(--ng-accent, #eab95c) 18%, transparent);
+  border-color: var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.32));
+  color: var(--dsw-alias-label-primary, var(--ng-text));
+}
+
+/* 右下角缩放把手（视觉为一组斜向刻度线，仅命中该 18px 方块） */
+.ng-px-chat-resize {
+  position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; z-index: 4;
+  cursor: nwse-resize;
+  background:
+    linear-gradient(135deg, transparent 46%, var(--dsw-alias-border-l2, rgba(255, 205, 130, .45)) 48%, transparent 52%) 0 0 / 6px 6px,
+    linear-gradient(135deg, transparent 46%, var(--dsw-alias-border-l2, rgba(255, 205, 130, .45)) 48%, transparent 52%) 6px 6px / 12px 12px;
+}
+.ng-px-chat-resize:hover { background-color: color-mix(in srgb, var(--ng-accent, #eab95c) 16%, transparent); }
+
+/* 收起态：贴右边缘的悬浮 icon，不遮挡舞台内容主体 */
+.ng-px-launcher {
+  position: absolute; right: 10px; top: 50%; transform: translateY(-50%); z-index: 18;
+  width: 52px; height: 52px; display: grid; place-items: center;
+  border-radius: 16px; cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.32));
+  background: color-mix(in srgb, var(--dsw-alias-bg-base, var(--ng-bg)) 82%, transparent);
+  backdrop-filter: blur(14px) saturate(1.15); -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  transition: transform .16s ease, box-shadow .16s ease;
+}
+.ng-px-launcher:hover { transform: translateY(-50%) scale(1.06); box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55); }
+.ng-px-launcher-badge {
+  position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px; padding: 0 4px;
+  display: grid; place-items: center; border-radius: 999px;
+  background: #d9533f; color: #fff9f0; font-size: 10px; font-weight: 700; line-height: 1;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, .35);
 }
 .ng-px-chat-float[data-px-theme="palace-dark"] {
   --dsw-alias-bg-base: #17120f;
