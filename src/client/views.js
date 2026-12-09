@@ -869,9 +869,14 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
   const dragRef = useRef(null);
   const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
   const [liveRect, setLiveRect] = useState(null);
+  // 幽灵模式命中态：指针在窗口上 / 窗口内有焦点 / 正在拖拽时保持完全不透明且可操作
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   const pixelChatOpen = pixelPrefs.chatOpen === true;
   const chatRect = NeigeClient.normalizeChatRect(pixelPrefs.chatRect, stageSize);
   const shownRect = liveRect || chatRect;
+  const ghostOn = pixelPrefs.ghostMode !== false;
+  const ghostIdle = Boolean(isPixelView && pixelChatOpen && ghostOn && shownRect && !hovered && !focused && !liveRect);
 
   /**
    * 把某一版窗口几何写回偏好并落 localStorage（拖拽/缩放结束后才调用，避免每帧写盘）。
@@ -951,6 +956,31 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
     ro.observe(el);
     return () => ro.disconnect();
   }, [view, pixelChatOpen]);
+
+  // 幽灵态悬停唤回：面板本身不接收指针（pointer-events:none），改用文档级 mousemove 判断指针是否进入窗口矩形，
+  // 停留 200ms 才恢复为可操作态，避免鼠标只是快速划过就突然挡住下面的界面。
+  useEffect(() => {
+    if (!ghostIdle) return undefined;
+    let timer = null;
+    const onMove = (e) => {
+      const el = stageRef.current?.querySelector?.('.ng-px-chat-float');
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      if (!inside) {
+        clearTimeout(timer);
+        timer = null;
+        return;
+      }
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; setHovered(true); }, 200);
+    };
+    document.addEventListener('mousemove', onMove);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('mousemove', onMove);
+    };
+  }, [ghostIdle]);
 
   // 收起态 icon 的角标：有反问/奏报优先提示，其次异常数。
   const launcherBadge = secAttention
@@ -1050,6 +1080,8 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
           },
           onOpenSettings: () => openSettings(),
           onOpenCleanup: () => openCleanup({ scope: 'all' }),
+          // 点空白地板 = 点主界面：默认把聊天窗缩回贴边 icon（顶部「外收」可关）
+          onBackdropClick: () => { if (pixelPrefs.clickAway !== false) setChatOpen(false); },
         }) : null,
 
         // 原生对话容器：在普通「对话」页 100% 铺满；在「像素厅 / 像素殿」页化作可自由拖动缩放的毛玻璃浮窗。
@@ -1058,6 +1090,8 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
           'data-hidden': (!isChatOrPixel || (isPixelView && !pixelChatOpen)) ? 'true' : 'false',
           'data-geo': isPixelView && shownRect ? '1' : undefined,
           'data-busy': liveRect ? '1' : undefined,
+          'data-ghost': ghostOn ? 'on' : 'off',
+          'data-ghost-idle': ghostIdle ? '1' : '0',
           'data-px-theme': isPixelView ? pixelChatThemeId : undefined,
           'data-px-frame': isPixelView ? pixelPrefs.frame : undefined,
           style: isPixelView
@@ -1068,6 +1102,18 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
                 : null),
             }
             : undefined,
+          onMouseEnter: () => setHovered(true),
+          onMouseLeave: () => setHovered(false),
+          onFocusCapture: () => setFocused(true),
+          onBlurCapture: () => setFocused(false),
+          onMouseDown: (e) => {
+            // 兜底缩放：即使原生输入区盖住右下角把手，按在窗口右下 26px 角区也直接进入缩放
+            if (!shownRect) return;
+            const t = e.target;
+            if (t?.closest?.('.ng-px-chat-head, .ng-px-chat-resize')) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            if (r.right - e.clientX <= 26 && r.bottom - e.clientY <= 26) startChatDrag(e, 'resize');
+          },
         },
           // 自由窗口标题栏：按住整体拖动（钳在舞台内），双击复位右下默认位，右侧两个按钮复位/收起。
           isPixelView ? h('div', {
@@ -1086,6 +1132,22 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
             },
               h('button', {
                 type: 'button',
+                className: `ng-px-chat-hbtn wide${ghostOn ? ' active' : ''}`,
+                title: ghostOn
+                  ? '幽灵模式已开：鼠标离开窗口即变半透明并可穿透点击，完全不挡主界面（悬停即恢复）'
+                  : '幽灵模式已关：窗口始终不透明且可点',
+                onClick: () => updatePixelPrefs({ ...prefsRef.current, ghostMode: !ghostOn }),
+              }, '幽灵'),
+              h('button', {
+                type: 'button',
+                className: `ng-px-chat-hbtn wide${pixelPrefs.clickAway !== false ? ' active' : ''}`,
+                title: pixelPrefs.clickAway !== false
+                  ? '已开：点击主界面空白处自动把聊天窗缩回贴边图标'
+                  : '已关：点击主界面空白处不再自动收起',
+                onClick: () => updatePixelPrefs({ ...prefsRef.current, clickAway: pixelPrefs.clickAway === false }),
+              }, '外收'),
+              h('button', {
+                type: 'button',
                 className: 'ng-px-chat-hbtn',
                 title: '复位到右下角默认大小',
                 onClick: resetChatRect,
@@ -1096,6 +1158,15 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
                 title: '收起为悬浮图标',
                 onClick: () => setChatOpen(false),
               }, '—'))) : null,
+
+          // 幽灵态里唯一可点的唤回片：悬停即恢复整窗不透明与可操作
+          isPixelView && ghostOn ? h('button', {
+            type: 'button',
+            className: 'ng-px-chat-ghost-tab',
+            title: '幽灵模式中：悬停这里恢复窗口操作',
+            onMouseEnter: () => setHovered(true),
+            onClick: () => setHovered(true),
+          }, L.secretary) : null,
 
           // 右下角缩放把手：按住拖拽改宽高，最小/最大尺寸由 normalizeChatRect 统一钳制。
           isPixelView ? h('div', {

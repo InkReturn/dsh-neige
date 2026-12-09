@@ -323,3 +323,33 @@ test('子代理任务透传、中文状态映射与 SubagentAddress 会话目标
   assert.equal(formatSubagentStatus('error'), '异常');
   assert.equal(formatSubagentStatus('paused'), '已暂停');
 });
+
+test('聊天窗自由几何：未测量回退、默认右下落位、最小尺寸钳制与越界回弹', () => {
+  const { normalizeChatRect, CHAT_RECT_LIMITS, DEFAULT_PIXEL_PREFS } = loadPixelLayout();
+
+  // 1. 默认收起为悬浮 icon，且没有几何记忆值
+  assert.equal(DEFAULT_PIXEL_PREFS.chatOpen, false);
+  assert.equal(DEFAULT_PIXEL_PREFS.chatRect, null);
+
+  // 2. 舞台尚未测量（尺寸为 0）时返回 null，交给 CSS 兜底，避免按 0 尺寸算出不可见窗口
+  assert.equal(normalizeChatRect({ x: 10, y: 10, w: 400, h: 300 }, { w: 0, h: 0 }), null);
+
+  // 3. 无记忆值时贴右下默认落位，且完整落在 1280x800 舞台内
+  const view = { w: 1280, h: 800 };
+  const fresh = normalizeChatRect(null, view);
+  assert.equal(fresh.w, 460);
+  assert.ok(fresh.x + fresh.w <= view.w, '默认窗口不得溢出舞台右侧');
+  assert.ok(fresh.y >= CHAT_RECT_LIMITS.edge && fresh.y + fresh.h <= view.h, '默认窗口不得溢出舞台上下沿');
+
+  // 4. 记忆值小于最小尺寸时抬到下限，越界时回弹到可视区内
+  const tiny = normalizeChatRect({ x: 900, y: 700, w: 120, h: 90 }, view);
+  assert.equal(tiny.w, CHAT_RECT_LIMITS.minW);
+  assert.equal(tiny.h, CHAT_RECT_LIMITS.minH);
+  assert.ok(tiny.x + tiny.w <= view.w && tiny.y + tiny.h <= view.h, '缩放后的窗口必须钳在舞台内');
+
+  // 5. 合法记忆值原样还原（换会话/热重载后窗口仍停在用户拖拽到的位置与尺寸）
+  assert.deepEqual(
+    { ...normalizeChatRect({ x: 120, y: 96, w: 520, h: 420 }, view) },
+    { x: 120, y: 96, w: 520, h: 420 },
+  );
+});

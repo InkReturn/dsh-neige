@@ -907,21 +907,54 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   border: 1px solid transparent; border-radius: 6px; background: transparent;
   color: var(--dsw-alias-label-secondary, var(--ng-muted)); font-size: 12px; line-height: 1; cursor: pointer;
 }
+.ng-px-chat-hbtn.wide { width: auto; min-width: 20px; padding: 0 5px; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; }
 .ng-px-chat-hbtn:hover {
   background: color-mix(in srgb, var(--ng-accent, #eab95c) 18%, transparent);
   border-color: var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.32));
   color: var(--dsw-alias-label-primary, var(--ng-text));
 }
-
-/* 右下角缩放把手（视觉为一组斜向刻度线，仅命中该 18px 方块） */
-.ng-px-chat-resize {
-  position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; z-index: 4;
-  cursor: nwse-resize;
-  background:
-    linear-gradient(135deg, transparent 46%, var(--dsw-alias-border-l2, rgba(255, 205, 130, .45)) 48%, transparent 52%) 0 0 / 6px 6px,
-    linear-gradient(135deg, transparent 46%, var(--dsw-alias-border-l2, rgba(255, 205, 130, .45)) 48%, transparent 52%) 6px 6px / 12px 12px;
+.ng-px-chat-hbtn.active {
+  background: color-mix(in srgb, var(--ng-accent, #eab95c) 30%, transparent);
+  border-color: color-mix(in srgb, var(--ng-accent, #eab95c) 60%, transparent);
+  color: var(--dsw-alias-label-primary, var(--ng-text));
 }
-.ng-px-chat-resize:hover { background-color: color-mix(in srgb, var(--ng-accent, #eab95c) 16%, transparent); }
+
+/* 幽灵模式：指针不在窗口上时降到 0.35 不透明度且不接收指针事件——看得见字，但完全不挡主界面操作 */
+.ng-px-chat-float[data-ghost="on"] {
+  background: color-mix(in srgb, var(--dsw-alias-bg-base, var(--ng-bg)) 86%, transparent);
+}
+.ng-px-chat-float[data-ghost-idle="1"] {
+  opacity: .35; pointer-events: none;
+  transition: opacity .18s ease, background-color .2s ease, border-color .2s ease;
+}
+/* 幽灵态里只留一枚小唤回片可点（子元素 pointer-events:auto 仍能命中），悬停即恢复整窗可操作 */
+.ng-px-chat-float[data-ghost-idle="1"] .ng-px-chat-ghost-tab { pointer-events: auto; }
+.ng-px-chat-ghost-tab {
+  display: none; align-items: center; gap: 4px;
+  position: absolute; top: 4px; left: 4px; z-index: 31;
+  padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.5));
+  background: color-mix(in srgb, var(--dsw-alias-bg-base, var(--ng-bg)) 94%, transparent);
+  color: var(--dsw-alias-label-primary, var(--ng-text));
+  font-size: 10.5px; font-weight: 700; letter-spacing: .04em; cursor: pointer;
+}
+.ng-px-chat-float[data-ghost-idle="1"] .ng-px-chat-ghost-tab { display: inline-flex; }
+
+/* 右下角缩放把手：24x24 透明热区贴角内侧，斜纹刻度条常显（绝不整体落在圆角外被 overflow 裁掉） */
+.ng-px-chat-resize {
+  position: absolute; right: 2px; bottom: 2px; width: 24px; height: 24px; z-index: 30;
+  pointer-events: auto; cursor: nwse-resize; display: grid; place-items: center;
+  touch-action: none;
+}
+.ng-px-chat-resize::after {
+  content: ''; width: 15px; height: 15px; margin: 0 0 3px 3px;
+  border-bottom-right-radius: 7px;
+  background: repeating-linear-gradient(135deg,
+    var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.62)) 0 1.5px,
+    transparent 1.5px 5px);
+  opacity: .9;
+}
+.ng-px-chat-resize:hover::after { opacity: 1; filter: drop-shadow(0 0 3px rgba(255, 205, 130, .55)); }
 
 /* 收起态：贴右边缘的悬浮 icon，不遮挡舞台内容主体 */
 .ng-px-launcher {

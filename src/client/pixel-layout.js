@@ -116,6 +116,8 @@
   NeigeClient.DEFAULT_PIXEL_PREFS = {
     chatOpen: false,     // 默认收起为悬浮 icon：像素殿首屏只留一枚可点击的秘书图标，点开才出聊天窗
     chatRect: null,      // 聊天窗自由几何 {x,y,w,h}（相对 .ng-stage 左上角的像素值）；null = 首次按右下角自动落位
+    ghostMode: true,     // 幽灵模式：指针不在窗口上时降到 0.35 不透明度且不接收指针事件，绝不挡住主界面操作
+    clickAway: true,     // 点在空白地板/主界面时自动缩回贴边 icon
     theme: 'auto',
     timeOfDay: 0,        // 0 深夜暖灯 | 1 晚霞朝晖 | 2 晴朗白昼
     frame: 'modern',     // 'modern' | 'pixel'
@@ -176,6 +178,8 @@
       const rectOk = Boolean(rawRect) && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(Number(rawRect[k])));
       return {
         chatOpen: p.chatOpen === true,
+        ghostMode: p.ghostMode !== false,
+        clickAway: p.clickAway !== false,
         chatRect: rectOk
           ? { x: Math.round(Number(rawRect.x)), y: Math.round(Number(rawRect.y)), w: Math.round(Number(rawRect.w)), h: Math.round(Number(rawRect.h)) }
           : null,

@@ -157,6 +157,7 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
   onSelectSubagent,
   onOpenSettings,
   onOpenCleanup,
+  onBackdropClick,
 }) {
   const [styleOpen, setStyleOpen] = useState(false);
   const [skinOpen, setSkinOpen] = useState(false);
@@ -915,6 +916,9 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
       } else {
         showLocalToast(hit.tip);
       }
+    } else {
+      // 点在空白地板（既没选中小人也没点中道具）：视为点了主界面，交回上层把聊天窗缩回贴边 icon。
+      onBackdropClick?.();
     }
   };
 
