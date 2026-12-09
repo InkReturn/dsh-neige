@@ -585,7 +585,9 @@ NeigeClient.useNeige = function useNeige() {
     ensureSecretary: NeigeClient.store.ensureSecretary,
     clearCachedSecretary: NeigeClient.store.clearCachedSecretary,
     officeName: NeigeClient.store.officeName(),
-    toast: NeigeClient.store.toast,
+    // 注意：toast 消息本身已在 ...s 展开中（字符串或 null），这里必须以 showToast 命名暴露动作，
+    // 否则会覆盖状态 toast 为函数——函数恒为真值，会让 Toast 常驻渲染出空白的灰色胶囊。
+    showToast: NeigeClient.store.toast,
     openEditor: NeigeClient.store.openEditor,
     openCleanup: NeigeClient.store.openCleanup,
     openSettings: NeigeClient.store.openSettings,

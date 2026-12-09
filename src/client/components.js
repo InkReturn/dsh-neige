@@ -829,7 +829,7 @@ NeigeClient.SettingsModal = function SettingsModal() {
 NeigeClient.PreviewDockPanel = function PreviewDockPanel() {
   const {
     previewTabs, activePreviewId, previewOpen, previewFullscreen,
-    selectPreviewTab, closePreviewTab, closePreviewDock, togglePreviewFullscreen, reloadPreviewTab, toast,
+    selectPreviewTab, closePreviewTab, closePreviewDock, togglePreviewFullscreen, reloadPreviewTab, showToast,
   } = NeigeClient.useNeige();
 
   const [dockWidth, setDockWidth] = useState(() => {
@@ -938,7 +938,7 @@ NeigeClient.PreviewDockPanel = function PreviewDockPanel() {
     const txt = meta?.absolutePath || activeTab.address;
     if (!txt) return;
     if (navigator?.clipboard?.writeText) {
-      void navigator.clipboard.writeText(txt).then(() => toast('已复制文件路径')).catch(() => {});
+      void navigator.clipboard.writeText(txt).then(() => showToast('已复制文件路径')).catch(() => {});
     }
   };
 

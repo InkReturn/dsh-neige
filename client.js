@@ -580,6 +580,8 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   background: var(--dsw-alias-toast-bg); color: var(--dsw-alias-toast-label);
   font-size: 12.5px; box-shadow: var(--dsw-shadow-lv2); pointer-events: none;
 }
+/* 兜底：即使上游误把空内容挂上来，也不允许渲染出一个透明文字的灰色胶囊 */
+.ng-toast:empty { display: none; }
 
 /* 内阁右侧停靠多标签文件预览栏（与左侧对话并排分栏，支持拖拽调宽 / 全屏 / 100% 满高 iframe） */
 .ng-prev-dock {
@@ -1605,7 +1607,9 @@ NeigeClient.useNeige = function useNeige() {
     ensureSecretary: NeigeClient.store.ensureSecretary,
     clearCachedSecretary: NeigeClient.store.clearCachedSecretary,
     officeName: NeigeClient.store.officeName(),
-    toast: NeigeClient.store.toast,
+    // 注意：toast 消息本身已在 ...s 展开中（字符串或 null），这里必须以 showToast 命名暴露动作，
+    // 否则会覆盖状态 toast 为函数——函数恒为真值，会让 Toast 常驻渲染出空白的灰色胶囊。
+    showToast: NeigeClient.store.toast,
     openEditor: NeigeClient.store.openEditor,
     openCleanup: NeigeClient.store.openCleanup,
     openSettings: NeigeClient.store.openSettings,
@@ -2452,7 +2456,7 @@ NeigeClient.SettingsModal = function SettingsModal() {
 NeigeClient.PreviewDockPanel = function PreviewDockPanel() {
   const {
     previewTabs, activePreviewId, previewOpen, previewFullscreen,
-    selectPreviewTab, closePreviewTab, closePreviewDock, togglePreviewFullscreen, reloadPreviewTab, toast,
+    selectPreviewTab, closePreviewTab, closePreviewDock, togglePreviewFullscreen, reloadPreviewTab, showToast,
   } = NeigeClient.useNeige();
 
   const [dockWidth, setDockWidth] = useState(() => {
@@ -2561,7 +2565,7 @@ NeigeClient.PreviewDockPanel = function PreviewDockPanel() {
     const txt = meta?.absolutePath || activeTab.address;
     if (!txt) return;
     if (navigator?.clipboard?.writeText) {
-      void navigator.clipboard.writeText(txt).then(() => toast('已复制文件路径')).catch(() => {});
+      void navigator.clipboard.writeText(txt).then(() => showToast('已复制文件路径')).catch(() => {});
     }
   };
 

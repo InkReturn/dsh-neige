@@ -567,6 +567,8 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   background: var(--dsw-alias-toast-bg); color: var(--dsw-alias-toast-label);
   font-size: 12.5px; box-shadow: var(--dsw-shadow-lv2); pointer-events: none;
 }
+/* 兜底：即使上游误把空内容挂上来，也不允许渲染出一个透明文字的灰色胶囊 */
+.ng-toast:empty { display: none; }
 
 /* 内阁右侧停靠多标签文件预览栏（与左侧对话并排分栏，支持拖拽调宽 / 全屏 / 100% 满高 iframe） */
 .ng-prev-dock {
