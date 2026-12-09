@@ -15,6 +15,7 @@ import { createWorkerManager } from '../src/workers.js';
 import { createSecretaryNotifier } from '../src/notifier.js';
 import { buildSecretaryTools } from '../src/tools.js';
 import { registerNeigeApi } from '../src/api.js';
+import { buildSecretaryStyle } from '../index.js';
 
 /**
  * 等待有界时间内谓词成立，用于观测异步 Store 写链。
@@ -401,6 +402,208 @@ test('HTTP API 先鉴权拒绝，授权 action 经 Store 执行并触发副作�
   assert.equal(dispatchRes.status, 200);
   await waitFor(() => effects.length === 1);
   assert.equal(effects[0].type, 'worker.dispatch');
+});
+
+/**
+ * 构造带一个已完赛待验收任务的账本状态。
+ * @param {object} [opts] 可选参数：taskId/runId 覆盖固定 ID，createdAt/endedAt 覆盖完赛时间。
+ * @returns {object} 空账本状态（含 1 条 review 任务、1 条 completed Run 与齐备证据）。
+ */
+function createReviewState(opts = {}) {
+  const state = createEmptyState();
+  const taskId = opts.taskId || 'task-android';
+  const runId = opts.runId || 'run-android';
+  state.tasks.push({
+    id: taskId,
+    projectId: null,
+    title: '内阁安卓app第四轮',
+    desc: '提交可核验结果',
+    status: 'review',
+    acceptance: ['提交可核验结果'],
+  });
+  state.runs.push({
+    id: runId,
+    taskId,
+    attempt: 1,
+    status: 'completed',
+    createdAt: opts.createdAt || '2026-12-09T15:18:00.000Z',
+    endedAt: opts.endedAt || '2026-12-09T15:18:30.000Z',
+  });
+  state.evidence.push({
+    id: 'evidence-android',
+    taskId,
+    runId,
+    criterion: '提交可核验结果',
+    title: '模拟器实测记录',
+    kind: 'log',
+    source: 'worker',
+  });
+  return state;
+}
+
+/**
+ * 注册一套可直调 /api/neige/action 的本地 Mock HTTP 作用域。
+ * @param {object} runtime createRuntime 返回的测试运行时。
+ * @returns {{callAction:Function}} callAction(body) 返回 Mock res。
+ */
+function createActionApi(runtime) {
+  const routes = new Map();
+  const scope = {
+    connection: { requestRejection: () => undefined },
+    webServer: { register: def => { routes.set(def.path, def); return () => routes.delete(def.path); } },
+    get: name => runtime.ctx.get(name),
+  };
+  const dispose = registerNeigeApi(scope, runtime.store, runtime.workerManager);
+  return {
+    callAction: async body => {
+      const req = new EventEmitter();
+      req.method = 'POST';
+      process.nextTick(() => { req.emit('data', JSON.stringify(body)); req.emit('end'); });
+      const res = new EventEmitter();
+      res.writeHead = status => { res.status = status; };
+      res.end = text => { res.body = text ? JSON.parse(text) : null; res.writableEnded = true; };
+      await routes.get('/api/neige/action').handler(req, res);
+      return res;
+    },
+  };
+}
+
+test('REST task.create 验收短语路由：唯一最新待验收对象直接 task.verify(true)，绝不新建 Worker', async t => {
+  const runtime = await createRuntime({ state: createReviewState(), manualDelivery: true });
+  t.after(runtime.cleanup);
+  const api = createActionApi(runtime);
+  const res = await api.callAction({
+    action: 'task.create',
+    args: { title: '验收吧', desc: '验收吧', acceptance: ['提交可核验结果'] },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.data.routed, 'task.verify');
+  const state = runtime.store.getState();
+  assert.equal(state.tasks.length, 1, '验收短语严禁另建新任务');
+  assert.equal(state.tasks[0].status, 'done');
+  assert.equal(state.runs.length, 1, '验收通过不得创建新 Run');
+  assert.match(res.body.summary, /验收通过/);
+});
+
+test('REST task.create 多候选时按最近完赛对象路由，证明不是全局关键词拦截', async t => {
+  const state = createReviewState();
+  state.tasks.push({
+    id: 'task-old',
+    projectId: null,
+    title: '较早完工的旧任务',
+    desc: '提交可核验结果',
+    status: 'review',
+    acceptance: ['提交可核验结果'],
+  });
+  state.runs.push({
+    id: 'run-old',
+    taskId: 'task-old',
+    attempt: 1,
+    status: 'completed',
+    createdAt: '2026-12-09T13:00:00.000Z',
+    endedAt: '2026-12-09T13:00:30.000Z',
+  });
+  state.evidence.push({
+    id: 'evidence-old',
+    taskId: 'task-old',
+    runId: 'run-old',
+    criterion: '提交可核验结果',
+    title: '旧任务证据',
+    kind: 'log',
+    source: 'worker',
+  });
+  const runtime = await createRuntime({ state, manualDelivery: true });
+  t.after(runtime.cleanup);
+  const api = createActionApi(runtime);
+  const res = await api.callAction({ action: 'task.create', args: { title: '验收吧', desc: '验收吧' } });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.taskId, 'task-android', '应选最近完赛对象而不是栈顶/新任务');
+  assert.equal(runtime.store.getState().tasks.find(item => item.id === 'task-old').status, 'review');
+  assert.equal(runtime.store.getState().tasks.find(item => item.id === 'task-android').status, 'done');
+});
+
+test('REST task.create 打回/继续干路由：task.verify(false) 重派原任务，不得误判通过', async t => {
+  const runtime = await createRuntime({ state: createReviewState(), manualDelivery: true });
+  t.after(runtime.cleanup);
+  const api = createActionApi(runtime);
+  const res = await api.callAction({
+    action: 'task.create',
+    args: { title: '打回', desc: '继续干' },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.data.routed, 'task.verify');
+  const state = runtime.store.getState();
+  assert.equal(state.tasks.length, 1, '打回短语严禁另建新任务');
+  assert.equal(state.runs.length, 2, '打回必须为原任务开启新一轮');
+  assert.equal(state.tasks[0].status, 'review');
+  assert.equal(state.verifications.at(-1)?.verdict, 'failed');
+  assert.match(res.body.summary, /已打回/);
+});
+
+test('REST task.create 无待验收上下文：验收短语按秘书对话处理，不自动建单', async t => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const api = createActionApi(runtime);
+  const res = await api.callAction({
+    action: 'task.create',
+    args: { title: '验收吧', desc: '验收吧' },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.data.routed, 'secretary');
+  const state = runtime.store.getState();
+  assert.equal(state.tasks.length, 0, '无上下文时严禁自动建单');
+  assert.equal(state.runs.length, 0);
+  assert.match(res.body.data.reply, /验收/);
+});
+
+test('REST task.create 明确派发验收任务可正常建单并 dispatch，不被短语路由拦截', async t => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const api = createActionApi(runtime);
+  const created = await api.callAction({
+    action: 'task.create',
+    args: { title: '派一个Worker做验收', desc: '独立验收指定构建产物并提交可核验结果', acceptance: ['提交可核验结果'] },
+  });
+  assert.equal(created.status, 200);
+  assert.equal(created.body.ok, true);
+  const taskId = created.body.data.id;
+  assert.ok(taskId, '明确派发必须创建任务');
+  const dispatched = await api.callAction({ action: 'task.dispatch', args: { taskId } });
+  assert.equal(dispatched.status, 200);
+  assert.equal(dispatched.body.ok, true);
+  const state = runtime.store.getState();
+  assert.equal(state.tasks.length, 1);
+  assert.equal(state.runs.length, 1);
+  assert.equal(state.runs[0].status, 'paused');
+});
+
+test('秘书提示词含验收/打回路由断言：待验收短语禁止误派 neige_dispatch_task', () => {
+  const style = buildSecretaryStyle(
+    { getState: () => ({ settings: { persona: 'emperor' } }) },
+    { getWorkspacePath: () => 'D:/dshneige' },
+  );
+  assert.match(style, /验收吧|验收通过|可以了/);
+  assert.match(style, /打回|继续干/);
+  assert.match(style, /严禁调用 `neige_dispatch_task`/);
+  assert.match(style, /neige_verify_task/);
+});
+
+test('秘书 neige_dispatch_task 也拦截验收短语：直接 verify 原任务，不建独立 Worker', async t => {
+  const runtime = await createRuntime({ state: createReviewState(), manualDelivery: true });
+  t.after(runtime.cleanup);
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const dispatch = tools.find(item => item.name === 'neige_dispatch_task');
+  const result = await dispatch.execute({ title: '验收吧', desc: '验收吧' }, { agent: { id: 'main-session' } });
+  assert.equal(result.ok, true);
+  assert.equal(result.routed, 'task.verify');
+  assert.equal(result.pass, true);
+  const state = runtime.store.getState();
+  assert.equal(state.tasks.length, 1);
+  assert.equal(state.tasks[0].status, 'done');
+  assert.equal(state.runs.length, 1);
 });
 
 test('模型预检拒绝未注册精确路由且不修改全局默认', async t => {

@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { applyAction, findMergeCandidateForDispatch } from './reducer.js';
 import { computeCleanupPreview } from './cleanup.js';
+import { resolveTaskCreateVerifyRoute } from './verify-intent.js';
 
 /**
  * 构造主秘书工具集合（严格仅允许专属秘书根会话调用）。
@@ -335,7 +336,39 @@ export function buildSecretaryTools(store, workerManager, ctx, secretaryManager 
     }, [], async args => {
       // 1. 若未传 taskId，走一步建单并派发；只匹配已有项目，绝不自动替用户新建未规整项目。
       let targetTaskId = args.taskId;
-      // 1.0 同链迭代合并守卫（仅一步直派生效）：同一对象（同 cwd）的后续修改必须复用原任务原会话，
+      // 1.0 验收短语守卫：「验收吧/通过/打回/继续干」这类原任务动作绝不误派成新 Worker；
+      //     命中明确待验收对象时直接执行 task.verify，无上下文时交回秘书对话，长指令与显式参数不受影响。
+      if (!targetTaskId) {
+        const verifyRoute = resolveTaskCreateVerifyRoute(store.getState(), args);
+        if (verifyRoute.action === 'verify') {
+          const verifyRes = await mutate('task.verify', {
+            taskId: verifyRoute.taskId,
+            pass: verifyRoute.pass,
+            reason: verifyRoute.reason,
+          });
+          const verifyDelivery = await runSideEffect(verifyRes);
+          return {
+            ...verifyRes,
+            ok: true,
+            routed: 'task.verify',
+            taskId: verifyRoute.taskId,
+            pass: verifyRoute.pass,
+            delivery: verifyDelivery,
+            nextStep: verifyRoute.pass
+              ? '这是用户验收短语的直接路由，任务已按原验收对象落账。请用 2～3 句话向用户确认验收结果，切勿重复派发。'
+              : '这是用户打回短语的直接路由，原任务已开启续改。请用 2～3 句话向用户确认打回原因与新执行，切勿另建 Worker。',
+          };
+        }
+        if (verifyRoute.action === 'secretary') {
+          return {
+            ok: false,
+            routed: 'secretary',
+            error: verifyRoute.reply,
+            nextStep: '没有明确待验收对象：请按普通秘书对话向用户确认验收/打回哪一项，严禁自动建单。',
+          };
+        }
+      }
+      // 1.1 同链迭代合并守卫（仅一步直派生效）：同一对象（同 cwd）的后续修改必须复用原任务原会话，
       //     运行中 → 自动 steer 续跑合并；待验收未清 → 守卫拦截并提示先验收或合并（ignoreMergeGuard:true 可显式绕过）。
       if (!targetTaskId && args.ignoreMergeGuard !== true) {
         const mergeHit = findMergeCandidateForDispatch(store.getState(), args.cwd, null);

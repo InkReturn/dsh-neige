@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { applyAction } from './reducer.js';
 import { buildSecretaryContext } from './context.js';
 import { validateSecretaryHome } from './secretary.js';
+import { resolveTaskCreateVerifyRoute } from './verify-intent.js';
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ICON_PATH = path.join(PACKAGE_ROOT, 'icon.png');
@@ -35,6 +36,7 @@ const PIXEL_ASSET_WHITELIST = {
   'secretary-whale-full.png': 'image/png',
 };
 const PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
+
 const PREVIEW_MIME_MAP = {
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
@@ -609,6 +611,42 @@ export function registerNeigeApi(scope, store, workerManager, secretaryManager =
             const result = applyAction(store.getState(), 'cleanup.preview', body.args ?? {});
             writeJson(res, 200, { ok: true, data: result.data, summary: result.summary });
             return;
+          }
+          // 0.0.3 验收短语意图路由（移动端正文发送的真实入口）：禁止把「验收吧/打回/继续干」当新任务建单。
+          if (body.action === 'task.create') {
+            const verifyRoute = resolveTaskCreateVerifyRoute(store.getState(), body.args ?? {});
+            // 1. 有明确待验收对象时直接走统一 task.verify 状态机；打回仍复用原任务并触发原链重派副作用。
+            if (verifyRoute.action === 'verify') {
+              const envelope = await Promise.resolve(store.mutate(
+                state => applyAction(state, 'task.verify', {
+                  taskId: verifyRoute.taskId,
+                  pass: verifyRoute.pass,
+                  reason: verifyRoute.reason,
+                }),
+                { expectedVersion: body.expectedVersion, idempotencyKey: body.idempotencyKey },
+              ));
+              const result = envelope && Object.prototype.hasOwnProperty.call(envelope, 'result') ? envelope.result : envelope;
+              if (result?.sideEffect) {
+                await Promise.resolve(workerManager.executeSideEffect(result.sideEffect)).catch(() => {});
+              }
+              const snapshot = await buildSnapshot({ cachedOnly: true });
+              writeJson(res, 200, {
+                ok: true,
+                data: { ...result.data, routed: 'task.verify', taskId: verifyRoute.taskId, pass: verifyRoute.pass },
+                summary: result.summary,
+                snapshot,
+              });
+              return;
+            }
+            // 2. 没有待验收上下文或存在并列歧义时按普通秘书对话回话，不写账、不创建任务/Run。
+            if (verifyRoute.action === 'secretary') {
+              writeJson(res, 200, {
+                ok: true,
+                data: { routed: 'secretary', reply: verifyRoute.reply },
+                summary: verifyRoute.reply,
+              });
+              return;
+            }
           }
           // 1. 若修改秘书中转工作区，先做安全路径校验，拒绝盘符根与 ~/.dsh。
           if (body.action === 'settings.update' && body.args?.workspacePath) {

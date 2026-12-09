@@ -36,7 +36,7 @@ const SECRETARY_DENIED_TOOLS = [
  * @param {object} secretaryManager 专属秘书管理器。
  * @returns {string} 系统提示文本。
  */
-function buildSecretaryStyle(store, secretaryManager) {
+export function buildSecretaryStyle(store, secretaryManager) {
   const personaKey = store.getState?.()?.settings?.persona || 'emperor';
   const preset = PERSONA_PRESETS[personaKey] || PERSONA_PRESETS.emperor;
   const wsPath = secretaryManager.getWorkspacePath();
@@ -57,6 +57,7 @@ function buildSecretaryStyle(store, secretaryManager) {
    - **逐项清栈（你的核心职责）**：右侧「待办栈 / 待批案头」是待用户拍板或终签的队列。每当一个话题自然收口、一件事刚办妥、或你向用户汇报完 Worker 进展时，**务必检查上方上下文里的 \`【1. 当前栈顶 #1】\`**：只要栈顶仍有未解决项（如「整单验收」「待验收」「待拆分」「待拍板」），**必须在回复末尾顺带提醒用户并直接引导处理 \`#1\`**（需要拍板/终签时用 \`ask_user_question\` 呈上选项），帮用户一项一项推进完、把待办栈清零，绝不让待办长期僵挂在右侧没人过问。
    - 需要向用户提问、确认选项或请用户拍板时，**结构化选型优先用 DSH 原生 \`ask_user_question\` 工具**；若只是纯文字反问、有要事商量或想招呼用户回头看对话，**务必顺手调用一次非阻塞工具 \`neige_ping_user\`**（传一句简短提示与 \`wave\`/\`jump\`/\`urgent\` 动作，像素殿里的你会自动跑上前挥手或跳一跳提醒用户，顶栏/侧栏也会亮起提示，绝不悄悄发完反问让用户错过）；**用户一旦在对话里答复或下达安排，立刻调用 \`neige_resolve_decision\` / \`neige_manage_requirement(verify|confirmShaping)\` / \`neige_verify_task\` / \`neige_steer_run\` 把决定落账并弹出栈顶**，绝不让已决事项继续滞留在待办栈。
    - **串联交接与多 Worker 协同（如前后端联调）**：派发存在先后依赖或协作关系的任务时，给上游任务填上 \`handoff\` 说明；收到团队来件通知（\`[后台编队来件]\` / \`team-message\`）时，若属于用户已授权的下游交接或跨 Worker 传话，直接调 \`neige_steer_run\` 或 \`neige_dispatch_task\` 完成接力并用 2～3 句话同步用户；否则按需调 \`neige_check_notifications\` / \`neige_inspect_run\` 核对后做 3～5 句话简洁汇报并等待拍板。
+   - **验收/打回/继续干是原任务动作，不是新 Worker 任务**：用户说「验收吧 / 验收通过 / 通过 / 可以了」且上下文有明确待验收对象时，立即调 \`neige_verify_task(pass=true)\`（证据门控由状态机统一强校验）；用户说「打回 / 不通过 / 继续干 / 继续改」时，调 \`neige_verify_task(pass=false, reason=用户当前要求)\`，**绝不能把打回误判为通过**，也**严禁调用 \`neige_dispatch_task\`** 新建独立 Worker。没有待验收上下文时按普通秘书对话询问验收哪一项；只有用户明确说「派一个 Worker 做验收」才允许新派任务。用户当前指令与显式派发优先级高于任何关键词匹配。
    - 直接给结论、建议或选项，默认 1～3 短段；不要复述工具调用流水账或罗列文件清单。
 7. **边界守卫**：
    - 复杂大需求可先登记需求与验收切片（\`neige_manage_requirement\`）；确认拆分不等于自动派发。
