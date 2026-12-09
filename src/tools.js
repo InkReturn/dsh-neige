@@ -3,7 +3,7 @@
  * Worker 会话一律拒绝调用本模块工具；不提供修改模型策略的入口，需求/任务验收（verify）仅在用户明确同意后由秘书主会话代为执行。
  */
 import path from 'node:path';
-import { applyAction } from './reducer.js';
+import { applyAction, findMergeCandidateForDispatch } from './reducer.js';
 import { computeCleanupPreview } from './cleanup.js';
 
 /**
@@ -317,7 +317,7 @@ export function buildSecretaryTools(store, workerManager, ctx, secretaryManager 
       return { ...result };
     }),
 
-    define('neige_dispatch_task', '派发独立后台 Session Worker 执行具体工作（扫仓盘点/调研/代码/测试/文档等）。支持传已有 taskId，或直接传 title + desc + cwd 一步直派；不强制依附项目，绝不会自动新建项目，派发后立即返回。', {
+    define('neige_dispatch_task', '派发独立后台 Session Worker 执行具体工作（扫仓盘点/调研/代码/测试/文档等）。支持传已有 taskId，或直接传 title + desc + cwd 一步直派；不强制依附项目，绝不会自动新建项目，派发后立即返回。内置同链合并守卫：同一目录（同一业务对象）已有运行中任务时自动 steer 合并到原会话续跑，已有待验收任务时拦截并提示先验收或合并，避免每轮新建任务堆积待验收栈。', {
       taskId: idProperty('已有待派发任务 ID；若省略则按 title/desc/cwd 一步建单并派发'),
       projectId: idProperty('可选所属项目 ID；未正式立项或临时盘点/调研请留空（直属独立任务），切勿乱建项目'),
       projectName: { type: 'string', description: '可选：仅匹配已有项目名/简称进行归属，不存在时不会自动新建项目，自动按直属任务派发' },
@@ -328,12 +328,55 @@ export function buildSecretaryTools(store, workerManager, ctx, secretaryManager 
       acceptance: { type: 'array', items: { type: 'string' }, description: '一步直派时的可判定验收标准列表' },
       handoff: { type: 'string', description: '可选：完工后需立刻唤醒首辅接力给下游/协作 Worker 的说明（如前后端联调、串联下一棒）' },
       forceSerial: { type: 'boolean', description: '同 cwd 冲突时是否明确选择串行等待' },
+      ignoreMergeGuard: { type: 'boolean', description: '可选：确属不同业务对象需绕过同链合并守卫另立新任务时为 true（缺省 false，同 cwd 有运行中/待验收任务时按守卫合并或拦截）' },
       modelRule: { type: 'string', description: '可选：生效策略中的自定义场景规则名或规则 ID（例如“前端实现”“架构重构”），将自动按该规则的优先模型链派发' },
       modelTier: { type: 'string', enum: ['light', 'coding', 'reasoning', 'vision'], description: '可选兼容档位键（light/coding/reasoning/vision）；若策略内有自定义规则优先用 modelRule' },
       modelOverride: modelProperty,
     }, [], async args => {
       // 1. 若未传 taskId，走一步建单并派发；只匹配已有项目，绝不自动替用户新建未规整项目。
       let targetTaskId = args.taskId;
+      // 1.0 同链迭代合并守卫（仅一步直派生效）：同一对象（同 cwd）的后续修改必须复用原任务原会话，
+      //     运行中 → 自动 steer 续跑合并；待验收未清 → 守卫拦截并提示先验收或合并（ignoreMergeGuard:true 可显式绕过）。
+      if (!targetTaskId && args.ignoreMergeGuard !== true) {
+        const mergeHit = findMergeCandidateForDispatch(store.getState(), args.cwd, null);
+        if (mergeHit && mergeHit.mode === 'running') {
+          const steerText = String(args.desc || args.title || '').trim();
+          const steerRes = await mutate('run.steer', { runId: mergeHit.run.id, text: steerText });
+          const steerDelivery = await runSideEffect(steerRes);
+          // 1.0.1 steer 送达失败时如实返回失败回执，不谎报已合并（与派发失败同等的接手纪律）。
+          if (steerDelivery && steerDelivery.ok === false) {
+            return {
+              ...steerRes,
+              ok: false,
+              merged: false,
+              taskId: mergeHit.task.id,
+              runId: mergeHit.run.id,
+              error: steerDelivery.error || '合并 steer 送达失败',
+              delivery: steerDelivery,
+              nextStep: '⚠️ 合并 steer 未送达：请按派发失败接手纪律自查报错（瞬时异常直接重试本工具，模型/额度问题换可用模型续跑），切勿新建任务绕过守卫。',
+            };
+          }
+          return {
+            ...steerRes,
+            ok: true,
+            merged: true,
+            taskId: mergeHit.task.id,
+            runId: mergeHit.run.id,
+            delivery: steerDelivery,
+            nextStep: `同链合并守卫生效：目录 ${args.cwd} 已有运行中任务「${mergeHit.task.title}」（${mergeHit.task.id}）。本轮改动要求已自动 steer 到原任务原会话续跑（复用原会话命中前缀缓存省 token，未新建任务）。请用 2～3 句话告知用户「已合并到 ${mergeHit.task.id} 原会话续跑」，切勿再重复派发新任务。`,
+          };
+        }
+        if (mergeHit) {
+          return {
+            ok: false,
+            mergeGuard: true,
+            taskId: mergeHit.task.id,
+            runId: mergeHit.run.id,
+            error: `同链合并守卫：目录 ${args.cwd} 已有「待验收」任务「${mergeHit.task.title}」（${mergeHit.task.id}），本轮执行已完成但尚未验收。请先调 neige_verify_task 验收（或打回原任务合并续改），勿新建任务堆积待验收栈、漂移验收对象；复用原会话可命中前缀缓存省 token。若确属不同业务对象需另立新任务，传 ignoreMergeGuard:true 绕过本守卫。`,
+            nextStep: '⚠️ 待验收未清守卫：先验收或合并原任务，再派发本轮新改动。',
+          };
+        }
+      }
       if (!targetTaskId) {
         if (!String(args.title || '').trim()) {
           return { ok: false, error: '请提供已有 taskId，或提供 title（及可选 desc/cwd）一步直派' };

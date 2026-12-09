@@ -1288,3 +1288,54 @@ test('Worker 子代理观测：适配 DSH 0.2.2 SubagentDescendantListEntry（�
   const fresh = await runtime.workerManager.enrichSnapshot(runtime.store.getSnapshot());
   assert.equal(fresh.runs.find(r => r.id === run.id).subagents[0].status, 'running', '5s TTL 内命中缓存');
 });
+
+test('同链合并守卫：同 cwd 运行中自动 steer 合并续跑 / 待验收拦截提示先验收或合并 / 显式绕过可另立新任务', async t => {
+  const runtime = await createRuntime({ manualDelivery: true });
+  t.after(runtime.cleanup);
+  const tools = buildSecretaryTools(runtime.store, runtime.workerManager, runtime.ctx);
+  const dispatchTool = tools.find(item => item.name === 'neige_dispatch_task');
+  const lead = { agent: { id: 'main-session' } };
+  const cwd = 'D:/Dev/merge-guard';
+
+  // 1. 首次一步直派：正常建单并送达，经真实观测事件链进入 running。
+  const d1 = await dispatchTool.execute({ title: '首轮修改', desc: '先改首屏布局', cwd }, lead);
+  assert.equal(d1.delivery.ok, true);
+  const taskId = d1.taskId;
+  const runId = d1.data.run.id;
+  const sessionId = d1.delivery.sessionId;
+  const agent = runtime.host.agents.get(sessionId).agent;
+  const msg = agent.inbox[0];
+  runtime.host.emit(sessionId, 'agent/inbox/inserted', { agent, message: msg });
+  runtime.host.emit(sessionId, 'agent/inbox/claimed', { agent, message: msg, turn: 1 });
+  runtime.host.emitSession(sessionId, 'user/message', { id: msg.id, turn: 1, content: msg.content });
+  runtime.host.emitSession(sessionId, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: '正在修改' }], source: { provider: 'mock-provider', model: 'Mock-Model' }, usage: { totalTokens: 10 } } });
+  await waitFor(() => runtime.store.getState().runs[0].status === 'running');
+
+  // 2. 同 cwd 二次直派：命中运行中合并守卫，自动 steer 到原任务原会话续跑，绝不新建任务。
+  const d2 = await dispatchTool.execute({ title: '追加修改', desc: '再改按钮配色', cwd }, lead);
+  assert.equal(d2.ok, true);
+  assert.equal(d2.merged, true);
+  assert.equal(d2.taskId, taskId, '合并续跑必须复用原任务');
+  assert.equal(d2.runId, runId, '合并续跑必须复用原 Run/原会话');
+  assert.equal(d2.delivery.type, 'worker.steer');
+  assert.equal(runtime.store.getState().tasks.length, 1, '运行中同链合并严禁新建任务');
+  assert.equal(agent.inbox.length, 2, '追加要求必须以 steer 进入原会话');
+  assert.match(JSON.stringify(agent.inbox[1].content), /再改按钮配色/);
+
+  // 3. 原任务完工转待验收后，同 cwd 再次直派：命中待验收未清守卫，拦截并提示先验收或合并。
+  runtime.host.emitSession(sessionId, 'turn/end', { turn: 1, reason: { kind: 'completed' } });
+  await waitFor(() => ['review', 'candidate_acceptance'].includes(runtime.store.getState().tasks[0].status));
+  const d3 = await dispatchTool.execute({ title: '第三轮修改', desc: '再调间距', cwd }, lead);
+  assert.equal(d3.ok, false);
+  assert.equal(d3.mergeGuard, true);
+  assert.equal(d3.taskId, taskId);
+  assert.match(d3.error, /待验收/);
+  assert.match(d3.error, /neige_verify_task/);
+  assert.equal(runtime.store.getState().tasks.length, 1, '待验收未清严禁新建任务堆栈');
+
+  // 4. 显式确认另立对象：ignoreMergeGuard:true 绕过守卫，允许新建独立任务。
+  const d4 = await dispatchTool.execute({ title: '不同对象新任务', desc: '独立事项', cwd, ignoreMergeGuard: true }, lead);
+  assert.equal(d4.ok, true);
+  assert.notEqual(d4.taskId, taskId);
+  assert.equal(runtime.store.getState().tasks.length, 2);
+});

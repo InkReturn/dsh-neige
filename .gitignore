@@ -12,6 +12,7 @@ Thumbs.db
 # 历史交互原型、视觉回归截图与过程评审稿（仅本地留档，不入开源仓）
 _archive/
 assets/icon-gen/
+assets/icon-src/
 docs/aegis/
 prototype-v3/
 prototype-v4/

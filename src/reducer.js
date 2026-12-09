@@ -198,6 +198,53 @@ function resolveCwd(state, taskEntity) {
 }
 
 /**
+ * 归一化执行目录用于同链合并比较（反斜杠统一、去尾斜杠、大小写不敏感，贴合 Windows 语义）。
+ * @param {string|null} cwd 待归一化的执行目录绝对路径；空串/null 视为无目录。
+ * @returns {string|null} 归一化后的目录串；无有效目录时返回 null。
+ */
+function normalizeCwdForMerge(cwd) {
+  const raw = String(cwd || '').trim();
+  if (!raw) return null;
+  return raw.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/**
+ * 同链迭代合并守卫：按执行目录查找「运行中」或「待验收」的同链任务（同一 cwd 即同一业务对象）。
+ * 供秘书一步直派前调用：命中运行中任务时应 steer 原任务原会话续跑，命中待验收任务时必须先验收或打回合并，
+ * 避免每轮新建任务导致待验收栈堆积、验收对象漂移与上下文重读浪费 token。
+ * @param {object} state 账本状态对象。
+ * @param {string|null} cwd 本次派发目标执行目录；为空（纯商务/外部事项）时直接返回 null。
+ * @param {string|null} [excludeTaskId] 需排除的任务 ID（对原任务本身再次派发时不把自己当作合并候选）。
+ * @returns {{task:object,run:object,mode:'running'|'review'}|null} 命中的同链任务与最新 Run；无命中返回 null。
+ */
+export function findMergeCandidateForDispatch(state, cwd, excludeTaskId = null) {
+  // 1. 归一化目标目录；无目录任务不做同链合并判断。
+  const want = normalizeCwdForMerge(cwd);
+  if (!want) return null;
+  // 2. 按优先级扫描两种模式：运行中（可 steer 续跑）优先于待验收（须先清验收），同模式内取最新创建的任务。
+  const modes = [
+    { mode: 'running', taskStatuses: ['running'], runStatuses: ['running'] },
+    { mode: 'review', taskStatuses: ['review', 'candidate_acceptance'], runStatuses: ['completed'] },
+  ];
+  for (const { mode, taskStatuses, runStatuses } of modes) {
+    let hit = null;
+    for (const t of state.tasks) {
+      // 2.1 跳过归档任务、显式排除任务与任务状态不匹配者。
+      if (t.archived || t.id === excludeTaskId || !taskStatuses.includes(t.status)) continue;
+      // 2.2 执行目录不同则不属于同一业务对象（同链以目录为锚）。
+      if (normalizeCwdForMerge(resolveCwd(state, t)) !== want) continue;
+      // 2.3 校验最新 Run 状态与模式匹配，防止仅凭任务状态误判（如 completed Run 对应 review 任务）。
+      const run = latestRunFor(state, t.id);
+      if (!run || !runStatuses.includes(run.status)) continue;
+      // 2.4 数组顺序即创建顺序，后写者覆盖前者，保证命中最新一条同链任务。
+      hit = { task: t, run, mode };
+    }
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
  * 从主处理栈移除某引用（不触碰稍后再看区）。
  * @param {object} state 账本状态对象。
  * @param {string} kind 引用类型 'task' 或 'requirement'。

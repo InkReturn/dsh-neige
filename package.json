@@ -32,6 +32,9 @@
     "cordis.patch.yml",
     "src",
     "assets/pixel",
+    "assets/neige-icon-128.png",
+    "assets/neige-icon-32.png",
+    "assets/neige-icon-16.png",
     "locale/*.json",
     "icon.png",
     "README.md"
