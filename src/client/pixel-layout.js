@@ -114,10 +114,8 @@
   ];
 
   NeigeClient.DEFAULT_PIXEL_PREFS = {
-    chatOpen: false,     // 默认收起为悬浮 icon：像素殿首屏只留一枚可点击的秘书图标，点开才出聊天窗
-    chatRect: null,      // 聊天窗自由几何 {x,y,w,h}（相对 .ng-stage 左上角的像素值）；null = 首次按右下角自动落位
-    ghostMode: true,     // 幽灵模式：指针不在窗口上时降到 0.35 不透明度且不接收指针事件，绝不挡住主界面操作
-    clickAway: true,     // 点在空白地板/主界面时自动缩回贴边 icon
+    chatOpen: false,     // 默认收起为贴边 icon：像素殿首屏只留一枚可点击的秘书图标，点开才出停靠面板
+    dockW: 460,          // 右侧停靠面板宽度（px）：面板与主界面并列推挤，绝不覆盖任何内容
     theme: 'auto',
     timeOfDay: 0,        // 0 深夜暖灯 | 1 晚霞朝晖 | 2 晴朗白昼
     frame: 'modern',     // 'modern' | 'pixel'
@@ -126,40 +124,26 @@
     customAccent: '',
   };
 
-  NeigeClient.CHAT_RECT_LIMITS = {
-    minW: 320,   // 聊天窗最窄：再窄原生输入框与发送按钮会被挤成两行
-    minH: 240,   // 聊天窗最矮：至少保留 3 行消息 + 完整输入区
-    edge: 8,     // 与舞台四边的最小留白，避免贴死边框挡住滚动条
+  NeigeClient.DOCK_W_LIMITS = {
+    min: 320,     // 停靠面板最窄：再窄原生输入框与发送按钮会被挤成两行
+    maxRatio: 0.55, // 停靠面板最宽 = 视口宽度的 55%，保证左侧主界面始终留出足够可操作区域
   };
 
   /**
-   * 归一化聊天窗自由几何：首次自动落位、越界回弹、最小尺寸与最大值钳制。
-   * @param {{x:number,y:number,w:number,h:number}|null} rect 持久化的窗口几何；x/y 为相对舞台左上角坐标，w/h 为宽高，单位均为 px。
-   * @param {{w:number,h:number}} view 当前舞台可视区尺寸（px）；宽或高过小表示尚未测量，返回 null 交由 CSS 兜底落位。
-   * @returns {{x:number,y:number,w:number,h:number}|null} 钳制后的整数几何；舞台未测量时返回 null。
+   * 归一化右侧停靠面板宽度：把任意历史值/拖拽值钳制到 [320px, 55vw] 区间。
+   * @param {number} width 期望的面板宽度（px）；非有限数字按默认 460px 处理。
+   * @param {number} viewW 当前视口宽度（px）；未测量（<=0）时只按最小值兜底。
+   * @returns {number} 取整后的合法宽度（px）。
    */
-  NeigeClient.normalizeChatRect = function normalizeChatRect(rect, view) {
-    // 1. 舞台尚未测量出尺寸时不做几何计算，交给 CSS 默认右下角落位，避免首帧闪跳。
-    const vw = Math.max(0, Math.round(Number(view?.w) || 0));
-    const vh = Math.max(0, Math.round(Number(view?.h) || 0));
-    if (vw < 240 || vh < 200) return null;
-    const lim = NeigeClient.CHAT_RECT_LIMITS;
-
-    // 2. 尺寸：不超过舞台可视区，也不低于最小可用尺寸（记忆值非法时用默认宽高）。
-    const maxW = Math.max(lim.minW, vw - lim.edge * 2);
-    const maxH = Math.max(lim.minH, vh - lim.edge * 2);
-    const hasRect = Boolean(rect) && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(Number(rect[k])));
-    const wantW = hasRect ? Number(rect.w) : Math.min(460, vw * 0.46);
-    const wantH = hasRect ? Number(rect.h) : Math.max(lim.minH, vh - 96);
-    const w = Math.min(maxW, Math.max(lim.minW, Math.round(wantW)));
-    const h = Math.min(maxH, Math.max(lim.minH, Math.round(wantH)));
-
-    // 3. 位置：有记忆值就用记忆值，否则默认贴右下；随后整体钳回可视区，防止换分辨率后窗口跑到屏幕外。
-    const wantX = hasRect ? Number(rect.x) : vw - w - lim.edge * 2;
-    const wantY = hasRect ? Number(rect.y) : Math.max(lim.edge * 2, Math.min(64, vh - h - lim.edge * 2));
-    const x = Math.min(Math.max(lim.edge, wantX), Math.max(lim.edge, vw - w - lim.edge));
-    const y = Math.min(Math.max(lim.edge, wantY), Math.max(lim.edge, vh - h - lim.edge));
-    return { x: Math.round(x), y: Math.round(y), w, h };
+  NeigeClient.normalizeDockWidth = function normalizeDockWidth(width, viewW) {
+    const lim = NeigeClient.DOCK_W_LIMITS;
+    // 1. 视口宽度非法时按 1280 估算，避免算出 0 宽面板。
+    const vw = Number(viewW) > 0 ? Number(viewW) : 1280;
+    // 2. 上限取 55vw 且不小于最小值，防止极小窗口下 max < min。
+    const max = Math.max(lim.min, Math.round(vw * lim.maxRatio));
+    // 3. 历史值非法时回落到默认 460px，再统一钳制。
+    const want = Number.isFinite(Number(width)) ? Number(width) : 460;
+    return Math.min(max, Math.max(lim.min, Math.round(want)));
   };
 
   /**
@@ -173,16 +157,9 @@
       const raw = localStorage.getItem('neige:pixelPrefs:v5');
       if (!raw) return { ...def };
       const p = JSON.parse(raw);
-      // 聊天窗几何：四项都是有限数字才认；否则当作没有记忆值（首次自动落位）。
-      const rawRect = p && typeof p.chatRect === 'object' && p.chatRect ? p.chatRect : null;
-      const rectOk = Boolean(rawRect) && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(Number(rawRect[k])));
       return {
         chatOpen: p.chatOpen === true,
-        ghostMode: p.ghostMode !== false,
-        clickAway: p.clickAway !== false,
-        chatRect: rectOk
-          ? { x: Math.round(Number(rawRect.x)), y: Math.round(Number(rawRect.y)), w: Math.round(Number(rawRect.w)), h: Math.round(Number(rawRect.h)) }
-          : null,
+        dockW: NeigeClient.normalizeDockWidth(p.dockW),
         theme: NeigeClient.PIXEL_THEME_PRESETS.some((x) => x.id === p.theme) ? p.theme : def.theme,
         timeOfDay: [0, 1, 2].includes(Number(p.timeOfDay)) ? Number(p.timeOfDay) : 0,
         frame: p.frame === 'pixel' ? 'pixel' : 'modern',
@@ -207,7 +184,7 @@
   };
 
   /**
-   * 按当前人格与用户偏好解析浮窗对话皮肤及自定义颜色变量。
+   * 按当前人格与用户偏好解析 dock 面板对话皮肤及自定义颜色变量。
    * @param {object} prefs 像素殿偏好。
    * @param {string} persona 当前人格（emperor | chairman）。
    * @returns {{themeId:string,customVars:object}} 主题 ID 与 CSS 变量表。
@@ -487,8 +464,8 @@
    *
    * @param {number} requiredPods 本轮需要摆放的工位总数（由 computeRequiredPods 算出）。
    * @param {number} maxConcurrent 并发工位上限配置（仅作容量参考）。
-   * @param {number} freeW 画布未被对话浮窗遮挡的可用宽度（CSS 像素）。
-   * @param {number} freeH 画布未被对话浮窗遮挡的可用高度（CSS 像素）。
+   * @param {number} freeW 画布可用宽度（CSS 像素）；dock 并列后不再被面板遮挡。
+   * @param {number} freeH 画布可用高度（CSS 像素）；dock 并列后不再被面板遮挡。
    * @returns {object} 大平层坐标、家具、工位 Pod、御前汇报位与大门坐标。
    */
   NeigeClient.buildAudienceFloorplan = function buildAudienceFloorplan(requiredPods, maxConcurrent, freeW, freeH) {

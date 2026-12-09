@@ -324,32 +324,30 @@ test('子代理任务透传、中文状态映射与 SubagentAddress 会话目标
   assert.equal(formatSubagentStatus('paused'), '已暂停');
 });
 
-test('聊天窗自由几何：未测量回退、默认右下落位、最小尺寸钳制与越界回弹', () => {
-  const { normalizeChatRect, CHAT_RECT_LIMITS, DEFAULT_PIXEL_PREFS } = loadPixelLayout();
+test('内阁 dock 宽度：默认值、最小 320 钳制、55vw 上限与视口 resize 收敛', () => {
+  const { normalizeDockWidth, DOCK_W_LIMITS, DEFAULT_PIXEL_PREFS } = loadPixelLayout();
 
-  // 1. 默认收起为悬浮 icon，且没有几何记忆值
+  // 1. 默认收起为贴边 icon，默认面板宽度 460px
   assert.equal(DEFAULT_PIXEL_PREFS.chatOpen, false);
-  assert.equal(DEFAULT_PIXEL_PREFS.chatRect, null);
+  assert.equal(DEFAULT_PIXEL_PREFS.dockW, 460);
+  assert.equal(DEFAULT_PIXEL_PREFS.chatRect, undefined, '浮窗自由几何已退场');
+  assert.equal(DEFAULT_PIXEL_PREFS.ghostMode, undefined, '半透明幽灵模式已退场');
+  assert.equal(DEFAULT_PIXEL_PREFS.clickAway, undefined, '点外收起已退场');
 
-  // 2. 舞台尚未测量（尺寸为 0）时返回 null，交给 CSS 兜底，避免按 0 尺寸算出不可见窗口
-  assert.equal(normalizeChatRect({ x: 10, y: 10, w: 400, h: 300 }, { w: 0, h: 0 }), null);
+  // 2. 合法记忆值原样还原（热重载/换会话后宽度不变）
+  assert.equal(normalizeDockWidth(520, 1600), 520);
 
-  // 3. 无记忆值时贴右下默认落位，且完整落在 1280x800 舞台内
-  const view = { w: 1280, h: 800 };
-  const fresh = normalizeChatRect(null, view);
-  assert.equal(fresh.w, 460);
-  assert.ok(fresh.x + fresh.w <= view.w, '默认窗口不得溢出舞台右侧');
-  assert.ok(fresh.y >= CHAT_RECT_LIMITS.edge && fresh.y + fresh.h <= view.h, '默认窗口不得溢出舞台上下沿');
+  // 3. 小于最小值抬到 320；非法值回落默认 460
+  assert.equal(normalizeDockWidth(120, 1600), DOCK_W_LIMITS.min);
+  assert.equal(normalizeDockWidth(NaN, 1600), 460);
+  assert.equal(normalizeDockWidth(undefined, 1600), 460);
 
-  // 4. 记忆值小于最小尺寸时抬到下限，越界时回弹到可视区内
-  const tiny = normalizeChatRect({ x: 900, y: 700, w: 120, h: 90 }, view);
-  assert.equal(tiny.w, CHAT_RECT_LIMITS.minW);
-  assert.equal(tiny.h, CHAT_RECT_LIMITS.minH);
-  assert.ok(tiny.x + tiny.w <= view.w && tiny.y + tiny.h <= view.h, '缩放后的窗口必须钳在舞台内');
+  // 4. 上限 = 55vw：1600 视口下最宽 880，拖到 2000 也被钳回
+  assert.equal(normalizeDockWidth(2000, 1600), Math.round(1600 * DOCK_W_LIMITS.maxRatio));
 
-  // 5. 合法记忆值原样还原（换会话/热重载后窗口仍停在用户拖拽到的位置与尺寸）
-  assert.deepEqual(
-    { ...normalizeChatRect({ x: 120, y: 96, w: 520, h: 420 }, view) },
-    { x: 120, y: 96, w: 520, h: 420 },
-  );
+  // 5. 窗口 resize 变窄后，原记忆宽度必须收敛到新的 55vw 上限内
+  assert.equal(normalizeDockWidth(880, 900), Math.round(900 * DOCK_W_LIMITS.maxRatio));
+
+  // 6. 极小视口下 max 不得小于 min，保证面板始终可用
+  assert.equal(normalizeDockWidth(880, 400), DOCK_W_LIMITS.min);
 });

@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 /**
  * 御书房 / 总经办（@local/dsh-neige）样式表：
  * - 普通工作台界面严格遵循 @deepseek-ai/dsh-client-ui-theme 契约，全部消费 --dsw-alias-* / --dsw-specific-* / --dsw-elevation-*，自动跟随亮暗与第三方皮肤；
- * - 独立「像素殿 / 像素厅」Canvas HUD 与局部二次皮肤预设（data-px-theme）使用与像素画布色温对齐的独立调色板，仅作用于 .ng-iso-* 与 .ng-px-chat-float 局部子树；
+ * - 独立「像素殿 / 像素厅」Canvas HUD 与局部二次皮肤预设（data-px-theme）使用与像素画布色温对齐的独立调色板，仅作用于 .ng-iso-* 与 .ng-px-dock 局部子树；
  * - 胶囊/圆点配 corner-shape: round 适配全局 superellipse(1.5)，不覆写全局滚动条。
  */
 NeigeClient.CSS = `
@@ -681,7 +681,7 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
 }
 .ng-seg button.active { background: var(--ng-active); color: var(--ng-text); font-weight: 600; }
 
-/* 沉浸式 2.5D 等距「像素厅 / 像素殿」专页 + 毛玻璃融合原生对话浮层 */
+/* 沉浸式 2.5D 等距「像素厅 / 像素殿」专页 + 右侧停靠内阁面板 */
 .ng-stage.is-pixel-immersive {
   position: relative; overflow: hidden;
 }
@@ -880,34 +880,39 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
 }
 .ng-px-color-pick input[type="color"] { width: 16px; height: 16px; padding: 0; border: 0; background: transparent; cursor: pointer; }
 
-/* 融合式原生对话毛玻璃浮窗（自由拖拽 + 右下角缩放，局部 --dsw-* 二次皮肤隔离，绝不污染普通对话 Tab） */
-.ng-px-chat-float {
-  position: absolute; z-index: 16;
+/* 右侧停靠内阁面板（dock）：固定在视口右缘撑满高度，主界面被 padding-right 推开，二者并列绝不覆盖。
+   局部 --dsw-* 二次皮肤隔离，绝不污染普通对话 Tab。 */
+.ng-px-dock {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 30;
   display: flex; flex-direction: column; overflow: hidden;
-  background: color-mix(in srgb, var(--dsw-alias-bg-base, var(--ng-bg)) 82%, transparent);
+  min-width: 320px; max-width: 55vw;
+  background: var(--dsw-alias-bg-base, var(--ng-bg));
   color: var(--dsw-alias-label-primary, var(--ng-text));
-  border: 1px solid var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.32));
-  backdrop-filter: blur(18px) saturate(1.18); -webkit-backdrop-filter: blur(18px) saturate(1.18);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
-  border-radius: 18px;
-  transition: background-color .2s ease, border-color .2s ease, box-shadow .2s ease;
+  border-left: 1px solid var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.32));
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.28);
 }
-.ng-px-chat-float[data-hidden="true"] { display: none; }
-/* 舞台尚未测量出尺寸时的兜底几何：先按右下角落位，量到尺寸后由内联 left/top/width/height 接管 */
-.ng-px-chat-float:not([data-geo="1"]) {
-  right: 16px; top: 60px; bottom: 16px; width: min(460px, 46%);
-}
-.ng-px-chat-float[data-busy="1"] { transition: none; }
+.ng-px-dock[data-hidden="true"] { display: none; }
+/* 拖宽过程中禁用内部指针命中，避免 iframe / 输入框抢走 mousemove */
+.ng-px-dock.is-resizing { user-select: none; }
+.ng-px-dock.is-resizing .ng-chat-host, .ng-px-dock.is-resizing .ng-worker-host { pointer-events: none; }
 
-/* 自由窗口标题栏：整条可按住拖动，右侧按钮区阻断拖拽避免误触 */
-.ng-px-chat-head {
-  flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 8px;
-  cursor: grab; user-select: none;
+/* 左缘竖向分隔条：7px 热区跨在边界上，hover / 拖拽时高亮 */
+.ng-px-dock-resizer {
+  position: absolute; top: 0; bottom: 0; left: -3px; width: 7px; z-index: 6;
+  cursor: col-resize; background: transparent; touch-action: none;
+  transition: background .15s;
+}
+.ng-px-dock-resizer:hover, .ng-px-dock.is-resizing .ng-px-dock-resizer {
+  background: color-mix(in srgb, var(--ng-accent, #eab95c) 45%, transparent);
+}
+
+/* 面板标题栏：只展示名称与当前宽度 + 收起按钮，不再承担拖动职责 */
+.ng-px-dock-head {
+  flex: none; display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+  user-select: none;
   background: color-mix(in srgb, var(--ng-accent, #eab95c) 12%, transparent);
   border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(255, 205, 130, 0.16));
 }
-.ng-px-chat-float[data-busy="1"] .ng-px-chat-head { cursor: grabbing; }
-.ng-px-chat-grip { font-size: 11px; opacity: .5; letter-spacing: -1px; }
 .ng-px-chat-hname { flex: none; font-size: 11.5px; font-weight: 700; letter-spacing: .03em; }
 .ng-px-chat-hsize {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -920,56 +925,13 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   border: 1px solid transparent; border-radius: 6px; background: transparent;
   color: var(--dsw-alias-label-secondary, var(--ng-muted)); font-size: 12px; line-height: 1; cursor: pointer;
 }
-.ng-px-chat-hbtn.wide { width: auto; min-width: 20px; padding: 0 5px; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; }
 .ng-px-chat-hbtn:hover {
   background: color-mix(in srgb, var(--ng-accent, #eab95c) 18%, transparent);
   border-color: var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.32));
   color: var(--dsw-alias-label-primary, var(--ng-text));
 }
-.ng-px-chat-hbtn.active {
-  background: color-mix(in srgb, var(--ng-accent, #eab95c) 30%, transparent);
-  border-color: color-mix(in srgb, var(--ng-accent, #eab95c) 60%, transparent);
-  color: var(--dsw-alias-label-primary, var(--ng-text));
-}
 
-/* 幽灵模式：指针不在窗口上时降到 0.35 不透明度且不接收指针事件——看得见字，但完全不挡主界面操作 */
-.ng-px-chat-float[data-ghost="on"] {
-  background: color-mix(in srgb, var(--dsw-alias-bg-base, var(--ng-bg)) 86%, transparent);
-}
-.ng-px-chat-float[data-ghost-idle="1"] {
-  opacity: .35; pointer-events: none;
-  transition: opacity .18s ease, background-color .2s ease, border-color .2s ease;
-}
-/* 幽灵态里只留一枚小唤回片可点（子元素 pointer-events:auto 仍能命中），悬停即恢复整窗可操作 */
-.ng-px-chat-float[data-ghost-idle="1"] .ng-px-chat-ghost-tab { pointer-events: auto; }
-.ng-px-chat-ghost-tab {
-  display: none; align-items: center; gap: 4px;
-  position: absolute; top: 4px; left: 4px; z-index: 31;
-  padding: 2px 8px; border-radius: 999px;
-  border: 1px solid var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.5));
-  background: color-mix(in srgb, var(--dsw-alias-bg-base, var(--ng-bg)) 94%, transparent);
-  color: var(--dsw-alias-label-primary, var(--ng-text));
-  font-size: 10.5px; font-weight: 700; letter-spacing: .04em; cursor: pointer;
-}
-.ng-px-chat-float[data-ghost-idle="1"] .ng-px-chat-ghost-tab { display: inline-flex; }
-
-/* 右下角缩放把手：24x24 透明热区贴角内侧，斜纹刻度条常显（绝不整体落在圆角外被 overflow 裁掉） */
-.ng-px-chat-resize {
-  position: absolute; right: 2px; bottom: 2px; width: 24px; height: 24px; z-index: 30;
-  pointer-events: auto; cursor: nwse-resize; display: grid; place-items: center;
-  touch-action: none;
-}
-.ng-px-chat-resize::after {
-  content: ''; width: 15px; height: 15px; margin: 0 0 3px 3px;
-  border-bottom-right-radius: 7px;
-  background: repeating-linear-gradient(135deg,
-    var(--dsw-alias-border-l2, rgba(255, 205, 130, 0.62)) 0 1.5px,
-    transparent 1.5px 5px);
-  opacity: .9;
-}
-.ng-px-chat-resize:hover::after { opacity: 1; filter: drop-shadow(0 0 3px rgba(255, 205, 130, .55)); }
-
-/* 收起态：贴右边缘的悬浮 icon，不遮挡舞台内容主体 */
+/* 收起态：贴右边缘的小 icon，不遮挡舞台内容主体 */
 .ng-px-launcher {
   position: absolute; right: 10px; top: 50%; transform: translateY(-50%); z-index: 18;
   width: 52px; height: 52px; display: grid; place-items: center;
@@ -987,7 +949,7 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   background: #d9533f; color: #fff9f0; font-size: 10px; font-weight: 700; line-height: 1;
   box-shadow: 0 0 0 2px rgba(0, 0, 0, .35);
 }
-.ng-px-chat-float[data-px-theme="palace-dark"] {
+.ng-px-dock[data-px-theme="palace-dark"] {
   --dsw-alias-bg-base: #17120f;
   --dsw-alias-bg-layer-1: #221a14;
   --dsw-alias-bg-layer-2: #2d2219;
@@ -1005,7 +967,7 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   --ng-line: rgba(234, 185, 92, 0.16); --ng-line-2: rgba(234, 185, 92, 0.32);
   --ng-text: #f5ebd9; --ng-muted: #bfa98b; --ng-accent: #eab95c;
 }
-.ng-px-chat-float[data-px-theme="cyber-office"] {
+.ng-px-dock[data-px-theme="cyber-office"] {
   --dsw-alias-bg-base: #0e1420;
   --dsw-alias-bg-layer-1: #161f30;
   --dsw-alias-bg-layer-2: #1e2a40;
@@ -1023,7 +985,7 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   --ng-line: rgba(242, 180, 90, 0.16); --ng-line-2: rgba(242, 180, 90, 0.30);
   --ng-text: #f3efe8; --ng-muted: #a8b3c7; --ng-accent: #f2b45a;
 }
-.ng-px-chat-float[data-px-theme="parchment-light"] {
+.ng-px-dock[data-px-theme="parchment-light"] {
   --dsw-alias-bg-base: #f6efe2;
   --dsw-alias-bg-layer-1: #efe4d0;
   --dsw-alias-bg-layer-2: #e5d7be;
@@ -1043,7 +1005,7 @@ button.ng-pill:hover { background: var(--ng-hover); color: var(--ng-text); }
   --ng-line: rgba(120, 82, 42, 0.16); --ng-line-2: rgba(120, 82, 42, 0.32);
   --ng-text: #2c2118; --ng-muted: #69533d; --ng-accent: #b93829;
 }
-.ng-px-chat-float[data-px-frame="pixel"] {
+.ng-px-dock[data-px-frame="pixel"] {
   border-radius: 4px; border-width: 2px;
   --dsw-radius-xs: 2px; --dsw-radius-sm: 2px; --dsw-radius-md: 4px; --dsw-radius-lg: 4px;
 }
@@ -2893,10 +2855,8 @@ NeigeClient.Toast = function Toast() {
   ];
 
   NeigeClient.DEFAULT_PIXEL_PREFS = {
-    chatOpen: false,     // 默认收起为悬浮 icon：像素殿首屏只留一枚可点击的秘书图标，点开才出聊天窗
-    chatRect: null,      // 聊天窗自由几何 {x,y,w,h}（相对 .ng-stage 左上角的像素值）；null = 首次按右下角自动落位
-    ghostMode: true,     // 幽灵模式：指针不在窗口上时降到 0.35 不透明度且不接收指针事件，绝不挡住主界面操作
-    clickAway: true,     // 点在空白地板/主界面时自动缩回贴边 icon
+    chatOpen: false,     // 默认收起为贴边 icon：像素殿首屏只留一枚可点击的秘书图标，点开才出停靠面板
+    dockW: 460,          // 右侧停靠面板宽度（px）：面板与主界面并列推挤，绝不覆盖任何内容
     theme: 'auto',
     timeOfDay: 0,        // 0 深夜暖灯 | 1 晚霞朝晖 | 2 晴朗白昼
     frame: 'modern',     // 'modern' | 'pixel'
@@ -2905,40 +2865,26 @@ NeigeClient.Toast = function Toast() {
     customAccent: '',
   };
 
-  NeigeClient.CHAT_RECT_LIMITS = {
-    minW: 320,   // 聊天窗最窄：再窄原生输入框与发送按钮会被挤成两行
-    minH: 240,   // 聊天窗最矮：至少保留 3 行消息 + 完整输入区
-    edge: 8,     // 与舞台四边的最小留白，避免贴死边框挡住滚动条
+  NeigeClient.DOCK_W_LIMITS = {
+    min: 320,     // 停靠面板最窄：再窄原生输入框与发送按钮会被挤成两行
+    maxRatio: 0.55, // 停靠面板最宽 = 视口宽度的 55%，保证左侧主界面始终留出足够可操作区域
   };
 
   /**
-   * 归一化聊天窗自由几何：首次自动落位、越界回弹、最小尺寸与最大值钳制。
-   * @param {{x:number,y:number,w:number,h:number}|null} rect 持久化的窗口几何；x/y 为相对舞台左上角坐标，w/h 为宽高，单位均为 px。
-   * @param {{w:number,h:number}} view 当前舞台可视区尺寸（px）；宽或高过小表示尚未测量，返回 null 交由 CSS 兜底落位。
-   * @returns {{x:number,y:number,w:number,h:number}|null} 钳制后的整数几何；舞台未测量时返回 null。
+   * 归一化右侧停靠面板宽度：把任意历史值/拖拽值钳制到 [320px, 55vw] 区间。
+   * @param {number} width 期望的面板宽度（px）；非有限数字按默认 460px 处理。
+   * @param {number} viewW 当前视口宽度（px）；未测量（<=0）时只按最小值兜底。
+   * @returns {number} 取整后的合法宽度（px）。
    */
-  NeigeClient.normalizeChatRect = function normalizeChatRect(rect, view) {
-    // 1. 舞台尚未测量出尺寸时不做几何计算，交给 CSS 默认右下角落位，避免首帧闪跳。
-    const vw = Math.max(0, Math.round(Number(view?.w) || 0));
-    const vh = Math.max(0, Math.round(Number(view?.h) || 0));
-    if (vw < 240 || vh < 200) return null;
-    const lim = NeigeClient.CHAT_RECT_LIMITS;
-
-    // 2. 尺寸：不超过舞台可视区，也不低于最小可用尺寸（记忆值非法时用默认宽高）。
-    const maxW = Math.max(lim.minW, vw - lim.edge * 2);
-    const maxH = Math.max(lim.minH, vh - lim.edge * 2);
-    const hasRect = Boolean(rect) && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(Number(rect[k])));
-    const wantW = hasRect ? Number(rect.w) : Math.min(460, vw * 0.46);
-    const wantH = hasRect ? Number(rect.h) : Math.max(lim.minH, vh - 96);
-    const w = Math.min(maxW, Math.max(lim.minW, Math.round(wantW)));
-    const h = Math.min(maxH, Math.max(lim.minH, Math.round(wantH)));
-
-    // 3. 位置：有记忆值就用记忆值，否则默认贴右下；随后整体钳回可视区，防止换分辨率后窗口跑到屏幕外。
-    const wantX = hasRect ? Number(rect.x) : vw - w - lim.edge * 2;
-    const wantY = hasRect ? Number(rect.y) : Math.max(lim.edge * 2, Math.min(64, vh - h - lim.edge * 2));
-    const x = Math.min(Math.max(lim.edge, wantX), Math.max(lim.edge, vw - w - lim.edge));
-    const y = Math.min(Math.max(lim.edge, wantY), Math.max(lim.edge, vh - h - lim.edge));
-    return { x: Math.round(x), y: Math.round(y), w, h };
+  NeigeClient.normalizeDockWidth = function normalizeDockWidth(width, viewW) {
+    const lim = NeigeClient.DOCK_W_LIMITS;
+    // 1. 视口宽度非法时按 1280 估算，避免算出 0 宽面板。
+    const vw = Number(viewW) > 0 ? Number(viewW) : 1280;
+    // 2. 上限取 55vw 且不小于最小值，防止极小窗口下 max < min。
+    const max = Math.max(lim.min, Math.round(vw * lim.maxRatio));
+    // 3. 历史值非法时回落到默认 460px，再统一钳制。
+    const want = Number.isFinite(Number(width)) ? Number(width) : 460;
+    return Math.min(max, Math.max(lim.min, Math.round(want)));
   };
 
   /**
@@ -2952,16 +2898,9 @@ NeigeClient.Toast = function Toast() {
       const raw = localStorage.getItem('neige:pixelPrefs:v5');
       if (!raw) return { ...def };
       const p = JSON.parse(raw);
-      // 聊天窗几何：四项都是有限数字才认；否则当作没有记忆值（首次自动落位）。
-      const rawRect = p && typeof p.chatRect === 'object' && p.chatRect ? p.chatRect : null;
-      const rectOk = Boolean(rawRect) && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(Number(rawRect[k])));
       return {
         chatOpen: p.chatOpen === true,
-        ghostMode: p.ghostMode !== false,
-        clickAway: p.clickAway !== false,
-        chatRect: rectOk
-          ? { x: Math.round(Number(rawRect.x)), y: Math.round(Number(rawRect.y)), w: Math.round(Number(rawRect.w)), h: Math.round(Number(rawRect.h)) }
-          : null,
+        dockW: NeigeClient.normalizeDockWidth(p.dockW),
         theme: NeigeClient.PIXEL_THEME_PRESETS.some((x) => x.id === p.theme) ? p.theme : def.theme,
         timeOfDay: [0, 1, 2].includes(Number(p.timeOfDay)) ? Number(p.timeOfDay) : 0,
         frame: p.frame === 'pixel' ? 'pixel' : 'modern',
@@ -2986,7 +2925,7 @@ NeigeClient.Toast = function Toast() {
   };
 
   /**
-   * 按当前人格与用户偏好解析浮窗对话皮肤及自定义颜色变量。
+   * 按当前人格与用户偏好解析 dock 面板对话皮肤及自定义颜色变量。
    * @param {object} prefs 像素殿偏好。
    * @param {string} persona 当前人格（emperor | chairman）。
    * @returns {{themeId:string,customVars:object}} 主题 ID 与 CSS 变量表。
@@ -3266,8 +3205,8 @@ NeigeClient.Toast = function Toast() {
    *
    * @param {number} requiredPods 本轮需要摆放的工位总数（由 computeRequiredPods 算出）。
    * @param {number} maxConcurrent 并发工位上限配置（仅作容量参考）。
-   * @param {number} freeW 画布未被对话浮窗遮挡的可用宽度（CSS 像素）。
-   * @param {number} freeH 画布未被对话浮窗遮挡的可用高度（CSS 像素）。
+   * @param {number} freeW 画布可用宽度（CSS 像素）；dock 并列后不再被面板遮挡。
+   * @param {number} freeH 画布可用高度（CSS 像素）；dock 并列后不再被面板遮挡。
    * @returns {object} 大平层坐标、家具、工位 Pod、御前汇报位与大门坐标。
    */
   NeigeClient.buildAudienceFloorplan = function buildAudienceFloorplan(requiredPods, maxConcurrent, freeW, freeH) {
@@ -4981,14 +4920,14 @@ NeigeClient.Toast = function Toast() {
     /* ===== src/client/pixel-world.js ===== */
 /**
  * 像素殿 / 像素厅 React 壳与交互控制组件：
- * - WorkerInlineStrip：像素殿浮窗内选中 Worker 后的 36px 极薄内阁状态条与详情折叠区
+ * - WorkerInlineStrip：像素殿 dock 面板内选中 Worker 后的 36px 极薄内阁状态条与详情折叠区
  * - PixelWorldStage：单点镜头适配（消除切停靠方向/首帧缩放闪跳）、拖拽缩放与实体同步、
  *   名牌渲染（紧凑档优先展示任务标题，清晰可辨），物理与画布绘制交由 pixel-renderer.js，
  *   布局与稳定席位分配交由 pixel-layout.js。
  */
 
 /**
- * 选中 Worker 或其下级子代理后在浮窗顶部展示的内阁状态条与可折叠详情区。
+ * 选中 Worker 或其下级子代理后在面板顶部展示的内阁状态条与可折叠详情区。
  * @param {object} props 组件属性：snapshot/actor/subagent/persona/ctx/onBackToSecretary/onBackToWorker/onSelectSubagent。
  * @returns {React.ReactElement|null}
  */
@@ -5138,7 +5077,6 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
   onSelectSubagent,
   onOpenSettings,
   onOpenCleanup,
-  onBackdropClick,
 }) {
   const [styleOpen, setStyleOpen] = useState(false);
   const [skinOpen, setSkinOpen] = useState(false);
@@ -5171,7 +5109,7 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
 
   const derived = useMemo(() => NeigeClient.derivePixelActors(snapshot), [snapshot]);
 
-  // 2. 自由区尺寸（画布扣除对话浮窗后的真实可用宽高）与稳定席位联合计算大殿布局：
+  // 2. 自由区尺寸（dock 并列后画布的真实可用宽高）与稳定席位联合计算大殿布局：
   //    把 computeRequiredPods + buildAudienceFloorplan + allocateSeats 放在同一次计算里，
   //    桌数只跟真正在岗干活的人数走：奏报离场即释放工位号，空号压缩，殿里不残留空桌。
   const [freeArea, setFreeArea] = useState({ w: 900, h: 800 });
@@ -5220,7 +5158,7 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
   const latestRef = useRef({ derived, floor, persona, selectedKey, selectedSubKey, prefs, attention, secretaryBusy, charSheet, extraCharSheet, secFullSheet, catFullSheet, propSheet, tileSheet });
   latestRef.current = { derived, floor, persona, selectedKey, selectedSubKey, prefs, attention, secretaryBusy, charSheet, extraCharSheet, secFullSheet, catFullSheet, propSheet, tileSheet };
 
-  // 3. 镜头与浮窗测量纯函数（单点在 rAF 中先测 insets 再算 fit，避免旧 insets 触发闪跳）。
+  // 3. 镜头与可用区测量纯函数（单点在 rAF 中先测 insets 再算 fit，避免旧尺寸触发闪跳）。
   const computeFitCamera = (f, vw, vh, ins) => {
     const padX = 12;
     const top = 0;
@@ -5239,29 +5177,9 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
   };
 
   const measureInsets = () => {
-    const canvas = canvasRef.current;
-    const base = { top: 0, right: 0, bottom: 0, left: 0 };
-    if (!canvas) return base;
-    const host = canvas.closest?.('.ng-stage') || canvas.parentElement;
-    const float = host?.querySelector?.('.ng-px-chat-float');
-    if (!float) return base;
-    const cr = canvas.getBoundingClientRect();
-    const fr = float.getBoundingClientRect();
-    if (fr.width < 8 || fr.height < 8) return base;
-    const overlapX = Math.min(fr.right, cr.right) - Math.max(fr.left, cr.left);
-    const overlapY = Math.min(fr.bottom, cr.bottom) - Math.max(fr.top, cr.top);
-    if (overlapX <= 0 || overlapY <= 0) return base;
-    // 3. 自由窗口（可拖拽缩放）：按浮窗遮挡最少的方向让出可视区，世界自动避让，不被人挡在窗下面。
-    const capW = Math.round(cr.width * 0.45);
-    const capH = Math.round(cr.height * 0.55);
-    const insetByEdge = {
-      left: Math.min(Math.max(0, fr.right - cr.left), capW),
-      right: Math.min(Math.max(0, cr.right - fr.left), capW),
-      top: Math.min(Math.max(0, fr.top - cr.top), capH),
-      bottom: Math.min(Math.max(0, cr.bottom - fr.top), capH),
-    };
-    const nearestEdge = Object.keys(insetByEdge).reduce((best, k) => (insetByEdge[k] < insetByEdge[best] ? k : best), 'right');
-    return { ...base, [nearestEdge]: insetByEdge[nearestEdge] + 10 };
+    // dock 形态下内阁面板与画布并列（主界面已被 padding-right 推开），画布内不再有任何浮层遮挡，
+    // 因此 insets 恒为零：世界直接铺满整个舞台，无需再按遮挡方向避让。
+    return { top: 0, right: 0, bottom: 0, left: 0 };
   };
 
   const computeFreeArea = (vw, vh, ins) => {
@@ -5341,28 +5259,26 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
     syncZoomPct(targetZoom);
   };
 
-  // 布局、浮窗方向或框体变化时仅打脏标记，交由下一帧 rAF 先量真实 insets 再统一算镜头（杜绝旧 insets 导致的缩放闪跳）。
+  // 布局、dock 开合/宽度或框体变化时仅打脏标记，交由下一帧 rAF 统一重算镜头（杜绝旧尺寸导致的缩放闪跳）。
   useEffect(() => {
     const st = simRef.current;
     st.insetsDirty = true;
     st.fitDirty = true;
-  }, [prefs?.chatOpen, prefs?.chatRect, prefs?.frame, floor.worldW, floor.wallTopY, floor.southY]);
+  }, [prefs?.chatOpen, prefs?.dockW, prefs?.frame, floor.worldW, floor.wallTopY, floor.southY]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || typeof ResizeObserver === 'undefined') return undefined;
-    const host = canvas.closest?.('.ng-stage') || canvas.parentElement;
-    const float = host?.querySelector?.('.ng-px-chat-float') || null;
     const mark = () => {
       simRef.current.insetsDirty = true;
       simRef.current.fitDirty = true;
     };
+    // dock 推挤会改变画布可用宽度，观测画布自身即可捕获；面板不再叠在画布上，无需额外观测。
     const ro = new ResizeObserver(mark);
     ro.observe(canvas);
-    if (float) ro.observe(float);
     window.addEventListener('resize', mark);
     return () => { ro.disconnect(); window.removeEventListener('resize', mark); };
-  }, [prefs?.chatOpen, prefs?.chatRect]);
+  }, [prefs?.chatOpen, prefs?.dockW]);
 
   // 4. 同步账本演员到上方工位 Pod 与下方御前汇报毯。
   useEffect(() => {
@@ -5897,10 +5813,8 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
       } else {
         showLocalToast(hit.tip);
       }
-    } else {
-      // 点在空白地板（既没选中小人也没点中道具）：视为点了主界面，交回上层把聊天窗缩回贴边 icon。
-      onBackdropClick?.();
     }
+    // dock 形态：点空白地板不再自动收起面板（浮窗时代的点外收起已移除）。
   };
 
   const L = NeigeClient.copy(persona);
@@ -6041,7 +5955,7 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
         h('button', {
           type: 'button',
           className: 'ng-iso-pbtn',
-          title: '收起聊天窗，只留一枚悬浮图标（下次点图标再展开）',
+          title: '收起右侧停靠面板，主界面还原满宽（下次点贴边图标再展开）',
           onClick: () => patchPrefs({ chatOpen: false }),
         }, '收起吸边'),
         h('button', {
@@ -6968,126 +6882,115 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
     };
   }, [secAttention?.id, secAttention?.kind, L.attentionQuestion, L.attentionPing]);
 
-  // ===== 像素殿自由聊天窗：默认收起为贴边 icon，点开后可整窗拖动 / 右下角缩放，几何与开合持久化 =====
+  // ===== 像素殿右侧停靠面板（dock）：与主界面并列推挤，绝不覆盖内容；左缘分隔条拖宽，宽度与开合持久化 =====
   const prefsRef = useRef(pixelPrefs);
   prefsRef.current = pixelPrefs;
   const stageRef = useRef(null);
-  const liveRectRef = useRef(null);
-  const dragRef = useRef(null);
-  const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
-  const [liveRect, setLiveRect] = useState(null);
-  // 幽灵模式命中态：指针在窗口上 / 窗口内有焦点 / 正在拖拽时保持完全不透明且可操作
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
+  const dockDragRef = useRef(null);
+  const liveDockWRef = useRef(null);
+  const dockHostRef = useRef(null);
+  const [viewportW, setViewportW] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1280));
+  const [liveDockW, setLiveDockW] = useState(null);
+  const [dockResizing, setDockResizing] = useState(false);
   const pixelChatOpen = pixelPrefs.chatOpen === true;
-  const chatRect = NeigeClient.normalizeChatRect(pixelPrefs.chatRect, stageSize);
-  const shownRect = liveRect || chatRect;
-  const ghostOn = pixelPrefs.ghostMode !== false;
-  const ghostIdle = Boolean(isPixelView && pixelChatOpen && ghostOn && shownRect && !hovered && !focused && !liveRect);
+  // 1. 生效宽度：拖拽中的临时值优先，否则用记忆值；统一按当前视口钳到 [320px, 55vw]。
+  const dockWidth = NeigeClient.normalizeDockWidth(liveDockW ?? pixelPrefs.dockW, viewportW);
+  const dockActive = isPixelView && pixelChatOpen;
+  liveDockWRef.current = liveDockW;
 
   /**
-   * 把某一版窗口几何写回偏好并落 localStorage（拖拽/缩放结束后才调用，避免每帧写盘）。
-   * @param {{x:number,y:number,w:number,h:number}|null} next 归一化后的窗口几何；null 表示恢复默认右下落位。
-   * @returns {void}
-   */
-  const commitChatRect = (next) => updatePixelPrefs({ ...prefsRef.current, chatRect: next });
-
-  /**
-   * 切换聊天窗开合（收起时舞台只留一枚贴边悬浮 icon）。
-   * @param {boolean} open true 展开聊天窗，false 收起为 icon。
+   * 切换停靠面板开合：展开时把主界面推开，收起时还原布局只留贴边 icon。
+   * @param {boolean} open true 展开右侧停靠面板，false 收起为贴边 icon。
    * @returns {void}
    */
   const setChatOpen = (open) => updatePixelPrefs({ ...prefsRef.current, chatOpen: Boolean(open) });
 
-  /** 复位窗口到右下角默认尺寸（标题栏双击或 ⤢ 按钮触发）。 */
-  const resetChatRect = () => { liveRectRef.current = null; setLiveRect(null); commitChatRect(null); };
-
-  /** 拖拽/缩放过程中实时更新几何：统一走 normalizeChatRect 做视口钳制与最小尺寸限制。 */
-  const onChatDragMove = (e) => {
-    const d = dragRef.current;
-    if (!d) return;
-    const dx = e.clientX - d.startX;
-    const dy = e.clientY - d.startY;
-    const b = d.base;
-    const next = d.mode === 'resize'
-      ? NeigeClient.normalizeChatRect({ x: b.x, y: b.y, w: b.w + dx, h: b.h + dy }, stageSize)
-      : NeigeClient.normalizeChatRect({ x: b.x + dx, y: b.y + dy, w: b.w, h: b.h }, stageSize);
-    if (next) {
-      liveRectRef.current = next;
-      setLiveRect(next);
-    }
-  };
-
-  /** 结束拖拽：移除全局监听、落盘几何、清掉临时态。 */
-  const onChatDragEnd = () => {
-    const hadRect = Boolean(liveRectRef.current);
-    const finalRect = liveRectRef.current;
-    dragRef.current = null;
-    liveRectRef.current = null;
-    window.removeEventListener('mousemove', onChatDragMove);
-    window.removeEventListener('mouseup', onChatDragEnd);
-    setLiveRect(null);
-    if (hadRect) commitChatRect(finalRect);
-  };
-
   /**
-   * 开始拖动或缩放聊天窗。
-   * @param {MouseEvent} e 标题栏或右下角把手上的按下事件。
-   * @param {'move'|'resize'} mode move=整窗平移，resize=改宽高。
+   * 分隔条按下开始拖宽：记录起点与基准宽度，挂全局 move/up 监听，松手才落盘。
+   * @param {MouseEvent} e 面板左缘分隔条上的鼠标按下事件（仅响应左键）。
    * @returns {void}
    */
-  const startChatDrag = (e, mode) => {
-    if (e.button !== 0 || !shownRect) return;
+  const startDockResize = (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
-    dragRef.current = { mode, startX: e.clientX, startY: e.clientY, base: { ...shownRect } };
-    window.addEventListener('mousemove', onChatDragMove);
-    window.addEventListener('mouseup', onChatDragEnd);
+    dockDragRef.current = { startX: e.clientX, baseW: dockWidth };
+    setDockResizing(true);
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.userSelect = 'none';
+    const onMove = (ev) => {
+      const d = dockDragRef.current;
+      if (!d) return;
+      // 向左拖变宽、向右拖变窄；每帧只更新内存态，避免高频写 localStorage。
+      setLiveDockW(NeigeClient.normalizeDockWidth(d.baseW + (d.startX - ev.clientX), window.innerWidth));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.style.userSelect = prevSelect;
+      const d = dockDragRef.current;
+      const finalW = d ? NeigeClient.normalizeDockWidth(liveDockWRef.current ?? d.baseW, window.innerWidth) : null;
+      dockDragRef.current = null;
+      setLiveDockW(null);
+      setDockResizing(false);
+      if (finalW != null) updatePixelPrefs({ ...prefsRef.current, dockW: finalW });
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
   };
 
-  // 舞台尺寸变化（改窗口、开合右栏）时重算落位，保证窗口始终钳在可视区内。
+  // 2. 视口尺寸变化时重算宽度上限，保证窗口 resize 后面板不超过 55vw。
   useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return undefined;
-    const sync = () => {
-      const r = el.getBoundingClientRect();
-      setStageSize((prev) => (prev.w === Math.round(r.width) && prev.h === Math.round(r.height)
-        ? prev
-        : { w: Math.round(r.width), h: Math.round(r.height) }));
-    };
+    const sync = () => setViewportW(window.innerWidth);
     sync();
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', sync);
-      return () => window.removeEventListener('resize', sync);
-    }
-    const ro = new ResizeObserver(sync);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [view, pixelChatOpen]);
+    window.addEventListener('resize', sync);
+    return () => window.removeEventListener('resize', sync);
+  }, []);
 
-  // 幽灵态悬停唤回：面板本身不接收指针（pointer-events:none），改用文档级 mousemove 判断指针是否进入窗口矩形，
-  // 停留 200ms 才恢复为可操作态，避免鼠标只是快速划过就突然挡住下面的界面。
+  // 3. dock 推挤：展开时给承载本面板的 DSH 主区容器加 padding-right，把主界面整体推开让位；
+  //    面板自身 position:fixed 贴视口右缘撑满高度，与主界面并列，绝不覆盖任何内容。
+  //    宿主选取规则：从插件根节点向上找第一个「宽度撑满视口」的祖先（即 DSH main 区），
+  //    这样左侧全局导航栏不受影响；找不到时退回插件根节点自身。
   useEffect(() => {
-    if (!ghostIdle) return undefined;
-    let timer = null;
-    const onMove = (e) => {
-      const el = stageRef.current?.querySelector?.('.ng-px-chat-float');
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-      if (!inside) {
-        clearTimeout(timer);
-        timer = null;
-        return;
+    const stage = stageRef.current;
+    if (!stage || typeof document === 'undefined') return undefined;
+    const pickHost = () => {
+      const root = stage.closest('.ng-root') || stage;
+      const vw = window.innerWidth;
+      let node = root.parentElement;
+      while (node && node !== document.body) {
+        const r = node.getBoundingClientRect();
+        // 宽度接近视口宽 = 已不含左侧全局导航的主内容列；再往上就会把导航一起挤走。
+        if (r.width >= vw - 2 && r.height > 0) return node;
+        node = node.parentElement;
       }
-      if (timer) return;
-      timer = setTimeout(() => { timer = null; setHovered(true); }, 200);
+      return root;
     };
-    document.addEventListener('mousemove', onMove);
+    // 复用上一次选中的宿主，避免 padding 生效后宽度变小导致重新向上误选到含导航的祖先。
+    const host = (dockHostRef.current && dockHostRef.current.isConnected) ? dockHostRef.current : pickHost();
+    dockHostRef.current = host;
+    const prevPadding = host.style.paddingRight;
+    const prevBoxSizing = host.style.boxSizing;
+    if (dockActive) {
+      host.style.boxSizing = 'border-box';
+      host.style.paddingRight = `${dockWidth}px`;
+      host.dataset.ngDockPush = '1';
+    }
     return () => {
-      clearTimeout(timer);
-      document.removeEventListener('mousemove', onMove);
+      host.style.paddingRight = prevPadding;
+      host.style.boxSizing = prevBoxSizing;
+      delete host.dataset.ngDockPush;
     };
-  }, [ghostIdle]);
+  }, [dockActive, dockWidth, viewportW]);
+
+  // 4. 卸载/切走视图时彻底还原宿主内联样式，避免残留 padding 把主界面永久挤窄。
+  useEffect(() => () => {
+    const host = dockHostRef.current;
+    if (!host) return;
+    host.style.paddingRight = '';
+    host.style.boxSizing = '';
+    delete host.dataset.ngDockPush;
+    dockHostRef.current = null;
+  }, []);
 
   // 收起态 icon 的角标：有反问/奏报优先提示，其次异常数。
   const launcherBadge = secAttention
@@ -7149,19 +7052,19 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
 
     h('div', { className: 'ng-body-grid' },
       h('section', { className: stageClass, ref: stageRef },
-        // 收起态：整片舞台只留一枚贴边悬浮 icon，点它展开聊天窗；展开后再点「收起吸边」收回。
+        // 收起态：舞台右缘只留一枚贴边 icon，点它展开 dock 面板；有奏报只冒角标，不自动弹出。
         isPixelView && !pixelChatOpen ? h('button', {
           type: 'button',
           className: 'ng-px-launcher',
-          title: `${L.secretary} · 点击展开御书房对话面板（再点收起）`,
+          title: `${L.secretary} · 点击展开右侧停靠面板`,
           'aria-label': `展开${L.secretary}对话面板`,
           onClick: () => setChatOpen(true),
         },
           h(NeigeClient.SealIcon, { persona, size: 28 }),
           launcherBadge ? h('span', { className: 'ng-px-launcher-badge' }, launcherBadge) : null) : null,
 
-        // 独立「像素厅 / 像素殿」专页：整块主区铺满 2.5D 等距活世界，没有任何生硬分屏割裂线！
-        isPixelView && pixelChatOpen ? h(NeigeClient.PixelWorldStage, {
+        // 独立「像素厅 / 像素殿」专页：主区铺满 2.5D 等距活世界，右侧 dock 面板并列推挤，互不覆盖。
+        isPixelView ? h(NeigeClient.PixelWorldStage, {
           snapshot,
           persona,
           secretaryBusy,
@@ -7187,101 +7090,37 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
           },
           onOpenSettings: () => openSettings(),
           onOpenCleanup: () => openCleanup({ scope: 'all' }),
-          // 点空白地板 = 点主界面：默认把聊天窗缩回贴边 icon（顶部「外收」可关）
-          onBackdropClick: () => { if (pixelPrefs.clickAway !== false) setChatOpen(false); },
         }) : null,
 
-        // 原生对话容器：在普通「对话」页 100% 铺满；在「像素厅 / 像素殿」页化作可自由拖动缩放的毛玻璃浮窗。
+        // 原生对话容器：普通「对话」页 100% 铺满；像素殿页作为右侧 dock 面板，与主界面并列推挤。
         h('div', {
-          className: isPixelView ? 'ng-px-chat-float' : 'ng-chat-host',
+          className: isPixelView ? `ng-px-dock${dockResizing ? ' is-resizing' : ''}` : 'ng-chat-host',
           'data-hidden': (!isChatOrPixel || (isPixelView && !pixelChatOpen)) ? 'true' : 'false',
-          'data-geo': isPixelView && shownRect ? '1' : undefined,
-          'data-busy': liveRect ? '1' : undefined,
-          'data-ghost': ghostOn ? 'on' : 'off',
-          'data-ghost-idle': ghostIdle ? '1' : '0',
           'data-px-theme': isPixelView ? pixelChatThemeId : undefined,
           'data-px-frame': isPixelView ? pixelPrefs.frame : undefined,
-          style: isPixelView
-            ? {
-              ...pixelChatVars,
-              ...(shownRect
-                ? { left: `${shownRect.x}px`, top: `${shownRect.y}px`, width: `${shownRect.w}px`, height: `${shownRect.h}px` }
-                : null),
-            }
-            : undefined,
-          onMouseEnter: () => setHovered(true),
-          onMouseLeave: () => setHovered(false),
-          onFocusCapture: () => setFocused(true),
-          onBlurCapture: () => setFocused(false),
-          onMouseDown: (e) => {
-            // 兜底缩放：即使原生输入区盖住右下角把手，按在窗口右下 26px 角区也直接进入缩放
-            // （角区内的按钮/输入框等可交互控件优先，避免抢掉发送键）
-            if (!shownRect) return;
-            const t = e.target;
-            if (t?.closest?.('button, input, textarea, a, select, [contenteditable="true"], .ng-px-chat-head, .ng-px-chat-resize')) return;
-            const r = e.currentTarget.getBoundingClientRect();
-            if (r.right - e.clientX <= 26 && r.bottom - e.clientY <= 26) startChatDrag(e, 'resize');
-          },
+          style: isPixelView ? { ...pixelChatVars, width: `${dockWidth}px` } : undefined,
         },
-          // 自由窗口标题栏：按住整体拖动（钳在舞台内），双击复位右下默认位，右侧两个按钮复位/收起。
+          // 左缘竖向分隔条：按住左右拖动改面板宽度（min 320 / max 55vw），hover 高亮。
           isPixelView ? h('div', {
-            className: 'ng-px-chat-head',
-            onMouseDown: (e) => startChatDrag(e, 'move'),
-            onDoubleClick: resetChatRect,
-            title: '按住拖动窗口位置 · 双击复位',
-          },
-            h('span', { className: 'ng-px-chat-grip', 'aria-hidden': true }, '⠿'),
+            className: 'ng-px-dock-resizer',
+            role: 'separator',
+            'aria-orientation': 'vertical',
+            'aria-label': '拖动调整内阁面板宽度',
+            title: '拖动调整面板宽度',
+            onMouseDown: startDockResize,
+          }) : null,
+
+          // 面板标题栏：显示当前宽度，右侧仅保留收起按钮（dock 形态不再自由拖动/缩放/半透明）。
+          isPixelView ? h('div', { className: 'ng-px-dock-head' },
             h('span', { className: 'ng-px-chat-hname' }, L.secretary),
-            h('span', { className: 'ng-px-chat-hsize' }, shownRect ? `${shownRect.w}×${shownRect.h}` : ''),
-            h('span', {
-              className: 'ng-px-chat-hbtns',
-              onMouseDown: (e) => e.stopPropagation(),
-              onDoubleClick: (e) => e.stopPropagation(),
-            },
-              h('button', {
-                type: 'button',
-                className: `ng-px-chat-hbtn wide${ghostOn ? ' active' : ''}`,
-                title: ghostOn
-                  ? '幽灵模式已开：鼠标离开窗口即变半透明并可穿透点击，完全不挡主界面（悬停即恢复）'
-                  : '幽灵模式已关：窗口始终不透明且可点',
-                onClick: () => updatePixelPrefs({ ...prefsRef.current, ghostMode: !ghostOn }),
-              }, '幽灵'),
-              h('button', {
-                type: 'button',
-                className: `ng-px-chat-hbtn wide${pixelPrefs.clickAway !== false ? ' active' : ''}`,
-                title: pixelPrefs.clickAway !== false
-                  ? '已开：点击主界面空白处自动把聊天窗缩回贴边图标'
-                  : '已关：点击主界面空白处不再自动收起',
-                onClick: () => updatePixelPrefs({ ...prefsRef.current, clickAway: pixelPrefs.clickAway === false }),
-              }, '外收'),
+            h('span', { className: 'ng-px-chat-hsize' }, `${dockWidth}px`),
+            h('span', { className: 'ng-px-chat-hbtns' },
               h('button', {
                 type: 'button',
                 className: 'ng-px-chat-hbtn',
-                title: '复位到右下角默认大小',
-                onClick: resetChatRect,
-              }, '⤢'),
-              h('button', {
-                type: 'button',
-                className: 'ng-px-chat-hbtn',
-                title: '收起为悬浮图标',
+                title: '收起为贴边图标（主界面还原满宽）',
                 onClick: () => setChatOpen(false),
               }, '—'))) : null,
-
-          // 幽灵态里唯一可点的唤回片：悬停即恢复整窗不透明与可操作
-          isPixelView && ghostOn ? h('button', {
-            type: 'button',
-            className: 'ng-px-chat-ghost-tab',
-            title: '幽灵模式中：悬停这里恢复窗口操作',
-            onMouseEnter: () => setHovered(true),
-            onClick: () => setHovered(true),
-          }, L.secretary) : null,
-
-          // 右下角缩放把手：按住拖拽改宽高，最小/最大尺寸由 normalizeChatRect 统一钳制。
-          isPixelView ? h('div', {
-            className: 'ng-px-chat-resize',
-            title: '拖拽缩放窗口大小',
-            onMouseDown: (e) => startChatDrag(e, 'resize'),
-          }) : null,
 
           h('div', { className: 'ng-chat-host', 'data-hidden': Boolean(activeWorkerInPixel) ? 'true' : 'false' },
             sessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
@@ -7293,7 +7132,7 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
                     h('button', { className: 'ng-btn primary sm', onClick: () => void ensureSecretary(false).catch(() => {}) }, '重试'))
                   : h('span', { className: 'ng-muted' }, L.connecting))),
 
-          // 方案 A：点中 Worker 或下级子代理小人后，在浮窗内原地切换为内阁状态条 + 完整 DSH 原生会话
+          // 方案 A：点中 Worker 或下级子代理小人后，在 dock 面板内原地切换为内阁状态条 + 完整 DSH 原生会话
           activeWorkerInPixel ? h('div', { className: 'ng-worker-host' },
             h(NeigeClient.WorkerInlineStrip, {
               snapshot,

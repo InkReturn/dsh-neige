@@ -1,13 +1,13 @@
 /**
  * 像素殿 / 像素厅 React 壳与交互控制组件：
- * - WorkerInlineStrip：像素殿浮窗内选中 Worker 后的 36px 极薄内阁状态条与详情折叠区
+ * - WorkerInlineStrip：像素殿 dock 面板内选中 Worker 后的 36px 极薄内阁状态条与详情折叠区
  * - PixelWorldStage：单点镜头适配（消除切停靠方向/首帧缩放闪跳）、拖拽缩放与实体同步、
  *   名牌渲染（紧凑档优先展示任务标题，清晰可辨），物理与画布绘制交由 pixel-renderer.js，
  *   布局与稳定席位分配交由 pixel-layout.js。
  */
 
 /**
- * 选中 Worker 或其下级子代理后在浮窗顶部展示的内阁状态条与可折叠详情区。
+ * 选中 Worker 或其下级子代理后在面板顶部展示的内阁状态条与可折叠详情区。
  * @param {object} props 组件属性：snapshot/actor/subagent/persona/ctx/onBackToSecretary/onBackToWorker/onSelectSubagent。
  * @returns {React.ReactElement|null}
  */
@@ -157,7 +157,6 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
   onSelectSubagent,
   onOpenSettings,
   onOpenCleanup,
-  onBackdropClick,
 }) {
   const [styleOpen, setStyleOpen] = useState(false);
   const [skinOpen, setSkinOpen] = useState(false);
@@ -190,7 +189,7 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
 
   const derived = useMemo(() => NeigeClient.derivePixelActors(snapshot), [snapshot]);
 
-  // 2. 自由区尺寸（画布扣除对话浮窗后的真实可用宽高）与稳定席位联合计算大殿布局：
+  // 2. 自由区尺寸（dock 并列后画布的真实可用宽高）与稳定席位联合计算大殿布局：
   //    把 computeRequiredPods + buildAudienceFloorplan + allocateSeats 放在同一次计算里，
   //    桌数只跟真正在岗干活的人数走：奏报离场即释放工位号，空号压缩，殿里不残留空桌。
   const [freeArea, setFreeArea] = useState({ w: 900, h: 800 });
@@ -239,7 +238,7 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
   const latestRef = useRef({ derived, floor, persona, selectedKey, selectedSubKey, prefs, attention, secretaryBusy, charSheet, extraCharSheet, secFullSheet, catFullSheet, propSheet, tileSheet });
   latestRef.current = { derived, floor, persona, selectedKey, selectedSubKey, prefs, attention, secretaryBusy, charSheet, extraCharSheet, secFullSheet, catFullSheet, propSheet, tileSheet };
 
-  // 3. 镜头与浮窗测量纯函数（单点在 rAF 中先测 insets 再算 fit，避免旧 insets 触发闪跳）。
+  // 3. 镜头与可用区测量纯函数（单点在 rAF 中先测 insets 再算 fit，避免旧尺寸触发闪跳）。
   const computeFitCamera = (f, vw, vh, ins) => {
     const padX = 12;
     const top = 0;
@@ -258,29 +257,9 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
   };
 
   const measureInsets = () => {
-    const canvas = canvasRef.current;
-    const base = { top: 0, right: 0, bottom: 0, left: 0 };
-    if (!canvas) return base;
-    const host = canvas.closest?.('.ng-stage') || canvas.parentElement;
-    const float = host?.querySelector?.('.ng-px-chat-float');
-    if (!float) return base;
-    const cr = canvas.getBoundingClientRect();
-    const fr = float.getBoundingClientRect();
-    if (fr.width < 8 || fr.height < 8) return base;
-    const overlapX = Math.min(fr.right, cr.right) - Math.max(fr.left, cr.left);
-    const overlapY = Math.min(fr.bottom, cr.bottom) - Math.max(fr.top, cr.top);
-    if (overlapX <= 0 || overlapY <= 0) return base;
-    // 3. 自由窗口（可拖拽缩放）：按浮窗遮挡最少的方向让出可视区，世界自动避让，不被人挡在窗下面。
-    const capW = Math.round(cr.width * 0.45);
-    const capH = Math.round(cr.height * 0.55);
-    const insetByEdge = {
-      left: Math.min(Math.max(0, fr.right - cr.left), capW),
-      right: Math.min(Math.max(0, cr.right - fr.left), capW),
-      top: Math.min(Math.max(0, fr.top - cr.top), capH),
-      bottom: Math.min(Math.max(0, cr.bottom - fr.top), capH),
-    };
-    const nearestEdge = Object.keys(insetByEdge).reduce((best, k) => (insetByEdge[k] < insetByEdge[best] ? k : best), 'right');
-    return { ...base, [nearestEdge]: insetByEdge[nearestEdge] + 10 };
+    // dock 形态下内阁面板与画布并列（主界面已被 padding-right 推开），画布内不再有任何浮层遮挡，
+    // 因此 insets 恒为零：世界直接铺满整个舞台，无需再按遮挡方向避让。
+    return { top: 0, right: 0, bottom: 0, left: 0 };
   };
 
   const computeFreeArea = (vw, vh, ins) => {
@@ -360,28 +339,26 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
     syncZoomPct(targetZoom);
   };
 
-  // 布局、浮窗方向或框体变化时仅打脏标记，交由下一帧 rAF 先量真实 insets 再统一算镜头（杜绝旧 insets 导致的缩放闪跳）。
+  // 布局、dock 开合/宽度或框体变化时仅打脏标记，交由下一帧 rAF 统一重算镜头（杜绝旧尺寸导致的缩放闪跳）。
   useEffect(() => {
     const st = simRef.current;
     st.insetsDirty = true;
     st.fitDirty = true;
-  }, [prefs?.chatOpen, prefs?.chatRect, prefs?.frame, floor.worldW, floor.wallTopY, floor.southY]);
+  }, [prefs?.chatOpen, prefs?.dockW, prefs?.frame, floor.worldW, floor.wallTopY, floor.southY]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || typeof ResizeObserver === 'undefined') return undefined;
-    const host = canvas.closest?.('.ng-stage') || canvas.parentElement;
-    const float = host?.querySelector?.('.ng-px-chat-float') || null;
     const mark = () => {
       simRef.current.insetsDirty = true;
       simRef.current.fitDirty = true;
     };
+    // dock 推挤会改变画布可用宽度，观测画布自身即可捕获；面板不再叠在画布上，无需额外观测。
     const ro = new ResizeObserver(mark);
     ro.observe(canvas);
-    if (float) ro.observe(float);
     window.addEventListener('resize', mark);
     return () => { ro.disconnect(); window.removeEventListener('resize', mark); };
-  }, [prefs?.chatOpen, prefs?.chatRect]);
+  }, [prefs?.chatOpen, prefs?.dockW]);
 
   // 4. 同步账本演员到上方工位 Pod 与下方御前汇报毯。
   useEffect(() => {
@@ -916,10 +893,8 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
       } else {
         showLocalToast(hit.tip);
       }
-    } else {
-      // 点在空白地板（既没选中小人也没点中道具）：视为点了主界面，交回上层把聊天窗缩回贴边 icon。
-      onBackdropClick?.();
     }
+    // dock 形态：点空白地板不再自动收起面板（浮窗时代的点外收起已移除）。
   };
 
   const L = NeigeClient.copy(persona);
@@ -1060,7 +1035,7 @@ NeigeClient.PixelWorldStage = function PixelWorldStage({
         h('button', {
           type: 'button',
           className: 'ng-iso-pbtn',
-          title: '收起聊天窗，只留一枚悬浮图标（下次点图标再展开）',
+          title: '收起右侧停靠面板，主界面还原满宽（下次点贴边图标再展开）',
           onClick: () => patchPrefs({ chatOpen: false }),
         }, '收起吸边'),
         h('button', {
