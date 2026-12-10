@@ -15,7 +15,7 @@ import { createWorkerManager } from '../src/workers.js';
 import { createSecretaryNotifier } from '../src/notifier.js';
 import { buildSecretaryTools } from '../src/tools.js';
 import { registerNeigeApi } from '../src/api.js';
-import { buildSecretaryStyle } from '../index.js';
+import { buildSecretaryStyle, buildSecretaryTitleOverride } from '../index.js';
 
 /**
  * 等待有界时间内谓词成立，用于观测异步 Store 写链。
@@ -589,6 +589,29 @@ test('秘书提示词含验收/打回路由断言：待验收短语禁止误派 
   assert.match(style, /打回|继续干/);
   assert.match(style, /严禁调用 `neige_dispatch_task`/);
   assert.match(style, /neige_verify_task/);
+});
+
+test('秘书标题覆盖段：按需更新，禁止每轮机械检查与重复调用', () => {
+  const override = buildSecretaryTitleOverride();
+  // 1. 必须明确否定每轮强制检查与重复调用。
+  assert.match(override, /不要为每条用户消息机械检查标题/);
+  assert.match(override, /不要重复调用/);
+  // 2. 必须限定为实质变化才改名，并排除追问/补充/微调/普通进度。
+  assert.match(override, /实质变化/);
+  assert.match(override, /追问、细节补充、措辞微调与普通进度更新一律不改标题/);
+  // 3. 保留新会话初始命名，并声明与宿主规则冲突时以本段为准。
+  assert.match(override, /新会话的初始命名仍然保留/);
+  assert.match(override, /以本段为准/);
+});
+
+test('秘书标题覆盖段已注册为 systemPrompt section，且排序晚于宿主标题指引', async () => {
+  // 1. 读取入口源码，核对覆盖段确实挂在秘书 agent 的 systemPrompt 上。
+  const source = await fs.readFile(new URL('../index.js', import.meta.url), 'utf8');
+  assert.match(source, /name: 'neige:secretary-title-override'/);
+  assert.match(source, /text: \(\) => buildSecretaryTitleOverride\(\)/);
+  // 2. 宿主 local:session-title 的 order 为 85，覆盖段必须更靠后才能在冲突时生效。
+  const order = Number(/neige:secretary-title-override',\s*order:\s*(\d+)/.exec(source)?.[1]);
+  assert.ok(Number.isFinite(order) && order > 85, `覆盖段 order 必须大于 85，实际 ${order}`);
 });
 
 test('秘书 neige_dispatch_task 也拦截验收短语：直接 verify 原任务，不建独立 Worker', async t => {

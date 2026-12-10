@@ -68,6 +68,23 @@ export function buildSecretaryStyle(store, secretaryManager) {
 }
 
 /**
+ * 构造秘书会话专用的「会话标题按需更新」覆盖提示词。
+ * 宿主插件 @local/dsh-tool-session-title 会向所有会话注入「每轮先检查标题、任一项为否则立刻改名」的强制措辞；
+ * 本段只挂在专属秘书/首辅根会话上，排序晚于宿主 section，冲突时以本段为准。
+ * @returns {string} 系统提示文本，不含任何会话状态。
+ */
+export function buildSecretaryTitleOverride() {
+  return `### 会话标题更新覆盖规则（本秘书会话以此为准，优先于宿主标题指引）
+
+1. **不要为每条用户消息机械检查标题，也不要重复调用 \`update_session_title\`**；标题仍然准确时不要调用，更不要用同一个标题重复调用。
+2. **仅当任务焦点、阶段或主要业务对象发生实质变化时**才调用 \`update_session_title\` 改名（例如从排查进入修改、切换到另一个业务对象）。
+3. **同一任务内的追问、细节补充、措辞微调与普通进度更新一律不改标题**，不要因为执行了一步工具或收到一条后台通知就改名。
+4. **新会话的初始命名仍然保留**：会话刚建立且尚无合适标题时可命名一次。
+5. 宿主提示词中「每次用户发来新消息后先检查会话标题，任一项为否则立刻改名」一类强制措辞，与本段冲突时**以本段为准**。
+6. 改名是内部动作，改完继续当前任务，不需要在回复里向用户解释。`;
+}
+
+/**
  * 解析账本 JSON 的绝对路径。
  * @param {object} config 插件配置。
  * @param {Function|undefined} dshHomePath 宿主路径服务。
@@ -139,6 +156,13 @@ export function apply(ctx, config = {}) {
         required: true,
         interpolate: false,
         text: () => buildSecretaryContext(store.getState()),
+      }));
+      // 标题按需更新覆盖段：排序晚于宿主 local:session-title（order 85），冲突时以本段为准。
+      trackDisposable(promptService.section?.({
+        name: 'neige:secretary-title-override',
+        order: 545,
+        interpolate: false,
+        text: () => buildSecretaryTitleOverride(),
       }));
     };
     const disarmGoalsOn = (goalsService) => {
