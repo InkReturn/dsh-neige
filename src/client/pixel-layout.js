@@ -639,17 +639,19 @@
    * 构造 DSH `sessions.retain` / `uiWorkspace.openSession` 可直接消费的子代理会话目标（SubagentAddress）。
    * @param {object|null|undefined} sub 子代理节点对象（含 sessionId、parentSessionId/parentId、mode）。
    * @param {object|null|undefined} parentRun 所属父 Worker Run（提供 simulated 标记与兜底 parentSessionId）。
-   * @returns {{parentSessionId:string,childSessionId:string,mode:'one-shot'|'continuable'|'unknown'}|string|null} 可打开的目标对象或会话 ID；模拟/外部/缺失 ID 时返回 null。
+   * @returns {{parentSessionId:string,childSessionId:string,mode:'one-shot'|'continuable'|'unknown'}|null}
+   *   可打开的目标对象；模拟/外部/缺 sessionId 或无法确定父会话时返回 null，由调用方向 `sessions.subagentAddress(id)` 反查。
    */
   NeigeClient.buildSubagentSessionTarget = function buildSubagentSessionTarget(sub, parentRun) {
     // 1. 拦截模拟任务、外部无本地会话子代理与缺少 sessionId 的条目。
     if (!sub || !sub.sessionId || sub.simulated || parentRun?.simulated || sub.mode === 'external') return null;
-    // 2. 优先组装完整 SubagentAddress，确保冷子代理与只读 one-shot 子代理均可按父目录路由恢复。
+    // 2. 优先组装完整 SubagentAddress，确保冷子代理与只读 one-shot 子代理均可按父目录路由恢复；
+    //    无法确定父会话或 mode 未识别时交由宿主目录反查 / 统一按 unknown 路由，绝不瞎猜 continuable。
     const parentSessionId = sub.parentSessionId || sub.parentId || parentRun?.sessionId || null;
     const mode = (sub.mode === 'one-shot' || sub.mode === 'continuable' || sub.mode === 'unknown')
       ? sub.mode
-      : 'continuable';
-    if (!parentSessionId) return sub.sessionId;
+      : 'unknown';
+    if (!parentSessionId) return null;
     return {
       parentSessionId,
       childSessionId: sub.sessionId,

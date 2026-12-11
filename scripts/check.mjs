@@ -33,6 +33,8 @@ const FILES = [
   'test/ledger.test.js',
   'test/runtime.test.js',
   'test/pixel-layout.test.js',
+  'test/client-store.test.js',
+  'test/sse-stream.test.js',
 ];
 
 let checked = 0;

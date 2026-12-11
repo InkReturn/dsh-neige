@@ -1348,6 +1348,7 @@ NeigeClient.store = (() => {
   let eventSource = null;
   let reconnectTimer = null;
   let started = false;
+  let mounted = false;
   let ensureInflight = null;
   let toastTimer = null;
   let hostSessions = null;
@@ -1356,7 +1357,22 @@ NeigeClient.store = (() => {
   let retainAbort = null;
   let sessionsListUnsub = null;
   let sessionSnapUnsub = null;
-  let healedSid = '';
+  /** 防重入闸门：宿主 retain() 会在返回前同步 publishRetention → list.set → 触发本函数重入。 */
+  let retainSyncing = false;
+  /** retain 在途占位：必须在调用 retain() 之前赋值，供重入的同 sid 调用提前返回。 */
+  let pendingSid = null;
+  let retryTimer = null;
+  let retryAttempt = 0;
+  let healAttempts = 0;
+  let visibilityBound = false;
+  let bootstrapInflight = null;
+
+  /** 瞬时失败重试基数与上限（指数退避，成功即清零）。 */
+  const RETRY_BASE_MS = 1200;
+  const RETRY_MAX_MS = 30_000;
+  const RETRY_MAX_ATTEMPTS = 6;
+  /** 允许「清缓存重建」的确定性失效码；其余一律按瞬时故障处理，绝不销毁本地缓存。 */
+  const STALE_SESSION_CODES = new Set(['session/not-found', 'subagent/not-found', 'session/archived']);
 
   function emit() {
     [...listeners].forEach((fn) => { try { fn(); } catch { /* 隔离单组件异常 */ } });
@@ -1400,6 +1416,62 @@ NeigeClient.store = (() => {
     if (sidChanged || !retainedRef) syncSecretaryRetention();
   }
 
+  /**
+   * 把数组按 id 合并：up 内实体整体替换/追加，del 内 id 删除，原有顺序保留。
+   * @param {Array<object>} prev 客户端现有实体数组。
+   * @param {Array<object>} up 本次 upsert 的实体（按 id 覆盖）。
+   * @param {Array<string|number>} del 本次删除的实体 id。
+   * @returns {Array<object>} 合并后的新数组。
+   */
+  function mergeEntitiesById(prev, up, del) {
+    const list = Array.isArray(prev) ? prev : [];
+    const removed = new Set(del || []);
+    const byId = new Map();
+    for (const item of up || []) {
+      if (item && item.id !== undefined) byId.set(item.id, item);
+    }
+    const out = [];
+    const seen = new Set();
+    // 1. 先按原顺序落位，命中 upsert 的用新实体替换，被删除的跳过。
+    for (const item of list) {
+      const id = item?.id;
+      if (id === undefined) { out.push(item); continue; }
+      if (removed.has(id)) continue;
+      if (byId.has(id)) { out.push(byId.get(id)); seen.add(id); } else out.push(item);
+    }
+    // 2. 剩余的新实体按下发顺序追加（保持服务端数组口径）。
+    for (const item of up || []) {
+      if (!item || item.id === undefined || seen.has(item.id)) continue;
+      out.push(item);
+      seen.add(item.id);
+    }
+    return out;
+  }
+
+  /**
+   * 应用服务端增量帧：只覆盖变化字段与被 upsert 的实体，避免整份 4.5MB 快照反复替换。
+   * @param {{version?:number, set?:object, arr?:Array<{a:string,up:Array,del:Array}>, del?:Array<string>}} delta 增量帧。
+   * @returns {void}
+   */
+  function applyDelta(delta) {
+    if (!delta || !state.snapshot) return;
+    if (delta.version && state.snapshot.version && delta.version < state.snapshot.version) return;
+    const next = { ...state.snapshot };
+    // 1. 版本号必须随增量推进，否则后续帧会被「更旧快照」守卫误挡。
+    if (typeof delta.version === 'number') next.version = delta.version;
+    // 2. 顶层键删除（极少发生）：保持与服务端一致。
+    for (const key of delta.del || []) delete next[key];
+    // 3. 顶层字段整体覆盖：版本、指标、设置、上下文预览等小对象。
+    if (delta.set && Object.keys(delta.set).length > 0) Object.assign(next, delta.set);
+    // 4. 实体数组按 id 合并（runs/tasks/commands/evidence/decisions…）。
+    for (const group of delta.arr || []) {
+      if (!group || !group.a) continue;
+      next[group.a] = mergeEntitiesById(next[group.a], group.up, group.del);
+    }
+    setState({ snapshot: next, loading: false, error: null });
+    if (!retainedRef) syncSecretaryRetention();
+  }
+
   /** 同步推导主秘书当前是否正在思考/执行回合（综合 SessionFace.running、pendingSubmissions 与 sessions.list）。 */
   function syncSecretaryBusy() {
     let busyNow = false;
@@ -1437,46 +1509,143 @@ NeigeClient.store = (() => {
     }
   }
 
+  /** 清理瞬时失败的重试定时器（成功或主人手动重试时调用）。 */
+  function clearRetryTimer() {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+
   /**
-   * 仅当确认 DSH 会话目录已拉取完毕仍无该 ID、或底层打开报错时，才清缓存并重连一次；
-   * 目录尚在 pending 加载中绝不误判为失效，等 list 到达后自动触发 retain。
+   * 读取错误对象上的业务码：优先 DSH RemoteError.code，其次 details/data 里的同名码。
+   * @param {unknown} err 任意异常对象。
+   * @returns {string} 业务错误码；无码时返回空串。
    */
-  function healStaleSecretary(sid) {
-    if (!sid || healedSid === sid) return;
-    healedSid = sid;
+  function errorCodeOf(err) {
+    return String(err?.code || err?.data?.code || err?.details?.code || '');
+  }
+
+  /**
+   * 分级判定 retain 失败原因：
+   * - stale：会话确实不存在或已归档，才允许清缓存重建；
+   * - transient：writer 抢占、gateway、排队等瞬时故障，只显示错误并退避重试，绝不销毁缓存。
+   * @param {unknown} err retain 同步抛错或 ref.ready 拒绝原因。
+   * @returns {{kind:'stale'|'transient', code:string, message:string}} 分级结果。
+   */
+  function classifyRetainFailure(err) {
+    const code = errorCodeOf(err);
+    const message = String(err?.message || err || '会话不可用');
+    if (STALE_SESSION_CODES.has(code)) return { kind: 'stale', code, message };
+    // 1. 无码但语义明确指向「会话不存在/已被清理」时才按 stale 处理。
+    if (!code && /unknown session|not found|已被清理|已不存在/i.test(message)) {
+      return { kind: 'stale', code: 'session/not-found', message };
+    }
+    if (!code && /archived/i.test(message)) return { kind: 'stale', code: 'session/archived', message };
+    // 2. 其余（含未识别异常）一律按瞬时故障处理，宁可提示重试也不误删用户的会话缓存。
+    return { kind: 'transient', code: code || 'session/retain-failed', message };
+  }
+
+  /**
+   * 按指数退避安排一次 retain 重试；达到上限后保留错误态与手动重试入口。
+   * @param {string} sid 目标秘书会话 ID（仅用于日志语义，重试时重新读取当前状态）。
+   * @param {{code:string,message:string}} reason 失败原因。
+   * @returns {void}
+   */
+  function scheduleRetainRetry(sid, reason) {
+    clearRetryTimer();
+    retryAttempt += 1;
+    if (retryAttempt > RETRY_MAX_ATTEMPTS) {
+      setState({
+        secretaryError: { code: reason.code, message: `${reason.message}（已重试 ${RETRY_MAX_ATTEMPTS} 次）`, retryable: true },
+      });
+      return;
+    }
+    const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * (2 ** (retryAttempt - 1)));
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (state.secretarySessionId !== sid) return;
+      syncSecretaryRetention({ force: true });
+    }, delay);
+  }
+
+  /**
+   * 判定为确定性失效（会话不存在/已归档）后才清缓存并重建，最多尝试两次，避免死循环。
+   * @param {string} sid 失效的会话 ID。
+   * @param {{code:string,message:string}} reason 失败原因。
+   * @returns {void}
+   */
+  function healStaleSecretary(sid, reason) {
+    if (!sid) return;
+    healAttempts += 1;
     releaseSecretaryRetention();
+    // 1. 连续重建仍失败：保留错误态交给主人决定，绝不无限清缓存。
+    if (healAttempts > 2) {
+      setState({
+        secretaryError: { code: reason?.code || 'session/not-found', message: `${reason?.message || '会话不存在'}（已重建 2 次仍失败）`, retryable: true },
+      });
+      return;
+    }
     writeCachedSecretaryId(null);
     setState({ secretarySessionId: null, secretaryError: null });
     void ensureSecretary(false).catch(() => {});
   }
 
   /**
+   * retain 失败的统一出口：确定性失效走 heal，瞬时故障只提示 + 退避重试。
+   * @param {unknown} err 原始异常。
+   * @param {string} sid 目标会话 ID。
+   * @param {AbortController|null} ac 本次 retain 的取消器（已 abort 的失败直接忽略）。
+   * @param {object} ctx 失败上下文：listReady 目录是否已就绪、ref 失败的引用。
+   * @returns {void}
+   */
+  function handleRetainFailure(err, sid, ac, ctx = {}) {
+    if (ac?.signal?.aborted) return;
+    const reason = classifyRetainFailure(err);
+    if (reason.kind === 'stale' && (ctx.listReady || reason.code === 'session/archived')) {
+      healStaleSecretary(sid, reason);
+      return;
+    }
+    // 1. 瞬时故障：释放本次引用但保留 localStorage 缓存与 secretarySessionId，界面给重试入口。
+    releaseSecretaryRetention();
+    setState({ secretaryError: { code: reason.code, message: reason.message, retryable: true } });
+    scheduleRetainRetry(sid, reason);
+  }
+
+  /**
    * 插件级常驻保活秘书会话引用：
    * 1. 切出再切进总经办/御书房面板时不再 release/重拉历史，直接毫秒复用已保留的 SessionReference；
-   * 2. 目录还在 pending 且尚未包含目标 sessionId 时先静候列表回调，避免把“目录未到”误判成“会话失效”。
+   * 2. 目录还在 pending 且尚未包含目标 sessionId 时先静候列表回调，避免把“目录未到”误判成“会话失效”；
+   * 3. 防重入：retain() 返回前宿主会同步通知 list 订阅者，retainSyncing/pendingSid 必须提前占位。
+   * @param {{force?:boolean}} [opts] force=true 时忽略「已持有同 sid 引用」的快速返回（重试用）。
+   * @returns {void}
    */
-  function syncSecretaryRetention() {
+  function syncSecretaryRetention(opts = {}) {
+    // 1. 重入闸门：retain() 内部同步 publishRetention → list.set → 订阅回调再次进入本函数。
+    if (retainSyncing) return;
     const sid = state.secretarySessionId;
     if (!sid || !hostSessions || typeof hostSessions.retain !== 'function') {
       if (retainedRef) releaseSecretaryRetention();
       return;
     }
-    if (retainedRef && retainedSid === sid) return;
+    if (!opts.force && ((retainedRef && retainedSid === sid) || pendingSid === sid)) return;
     const listSnap = hostSessions.list?.getSnapshot?.();
     const hasInList = Boolean(listSnap?.byId?.[sid]);
     const listReady = listSnap?.phase === 'ready';
-    if (listSnap && !hasInList && !listReady) {
+    if (listSnap && !hasInList && !listReady && !opts.force) {
       // DSH 客户端会话目录仍在首屏拉取中，暂缓 retain，等 sessions.list 订阅通知后再挂载。
       return;
     }
-    releaseSecretaryRetention();
-    const ac = new AbortController();
-    retainAbort = ac;
+    retainSyncing = true;
+    pendingSid = sid;
+    let ac = null;
     try {
+      // 2. 先释放旧引用（同 sid 的 pendingSid 占位不受影响），再在 retain() 之前完成所有可能触发重入的赋值。
+      releaseSecretaryRetention();
+      ac = new AbortController();
+      retainAbort = ac;
       const ref = hostSessions.retain(sid, { source: 'neigeWorkbench', signal: ac.signal });
       retainedSid = sid;
       retainedRef = ref;
-      setState({ secretarySessionRef: ref });
+      setState({ secretarySessionRef: ref, secretaryError: null });
       try {
         const sessFace = ref?.binding?.session;
         if (typeof sessFace?.subscribe === 'function') {
@@ -1484,15 +1653,23 @@ NeigeClient.store = (() => {
         }
       } catch { /* 忽略不支持 subscribe 的桩对象 */ }
       syncSecretaryBusy();
-      if (ref && typeof ref.ready?.catch === 'function') {
-        ref.ready.catch(() => {
-          if (!ac.signal.aborted && retainedRef === ref) healStaleSecretary(sid);
+      // 3. 引用就绪：清零退避计数；失败：按错误码分级处理。
+      if (ref && typeof ref.ready?.then === 'function') {
+        Promise.resolve(ref.ready).then(() => {
+          if (ac.signal.aborted || retainedRef !== ref) return;
+          retryAttempt = 0;
+          healAttempts = 0;
+          if (state.secretaryError) setState({ secretaryError: null });
+        }).catch((err) => {
+          if (ac.signal.aborted || retainedRef !== ref) return;
+          handleRetainFailure(err, sid, ac, { listReady: true, ref });
         });
       }
-    } catch {
-      if (listReady) {
-        healStaleSecretary(sid);
-      }
+    } catch (err) {
+      handleRetainFailure(err, sid, ac, { listReady });
+    } finally {
+      pendingSid = null;
+      retainSyncing = false;
     }
   }
 
@@ -1523,14 +1700,22 @@ NeigeClient.store = (() => {
     setState({ secretarySessionId: null, secretaryError: null });
   }
 
+  /**
+   * 建立 SSE 长连接：服务端建连后只推增量（delta），全量由首屏 /snapshot（gzip）承担。
+   * @returns {void}
+   */
   function connectEvents() {
     if (!started || eventSource || typeof EventSource === 'undefined') return;
     try {
-      const es = new EventSource('/api/neige/events');
+      const es = new EventSource('/api/neige/events?full=0');
       eventSource = es;
       es.addEventListener('snapshot', (ev) => {
         if (!started) return;
         try { applySnapshot(JSON.parse(ev.data)); } catch { /* 忽略畸形帧 */ }
+      });
+      es.addEventListener('delta', (ev) => {
+        if (!started) return;
+        try { applyDelta(JSON.parse(ev.data)); } catch { /* 忽略畸形帧 */ }
       });
       es.onerror = () => {
         try { es.close(); } catch { /* 忽略 */ }
@@ -1539,7 +1724,7 @@ NeigeClient.store = (() => {
         if (!started) return;
         reconnectTimer = setTimeout(() => {
           if (!started) return;
-          void fetchSnapshot().then(applySnapshot).catch(() => {});
+          void fetchSnapshot().then((data) => applySnapshot(data, { force: true })).catch(() => {});
           connectEvents();
         }, 2500);
       };
@@ -1547,21 +1732,44 @@ NeigeClient.store = (() => {
   }
 
   /**
-   * 停止共享 store：关闭 SSE 长连接并清理重连/Toast 定时器（插件热重载卸载时调用，杜绝连接泄露）。
+   * 暂停推流但保留本地快照：面板卸载或页面隐藏时调用，绝不后台空转长连接。
    * @returns {void}
    */
-  function stop() {
-    // 1. 置停机标志，阻止任何在途回调重新建连。
+  function pauseStream() {
     started = false;
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
-    clearTimeout(toastTimer);
-    toastTimer = null;
-    // 2. 主动关闭 EventSource、取消会话目录订阅并释放常驻秘书会话引用。
     if (eventSource) {
       try { eventSource.close(); } catch { /* 忽略关闭异常 */ }
       eventSource = null;
     }
+  }
+
+  /**
+   * 绑定页面可见性：隐藏即暂停推流，恢复可见且面板仍挂载时自动续接。
+   * @returns {void}
+   */
+  function bindVisibility() {
+    if (visibilityBound || typeof document === 'undefined') return;
+    visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) pauseStream();
+      else if (mounted) void start();
+    });
+  }
+
+  /**
+   * 停止共享 store：关闭 SSE 长连接并清理重连/Toast/重试定时器（插件热重载卸载时调用，杜绝连接泄露）。
+   * @returns {void}
+   */
+  function stop() {
+    // 1. 置停机标志，阻止任何在途回调重新建连。
+    mounted = false;
+    pauseStream();
+    clearTimeout(toastTimer);
+    toastTimer = null;
+    clearRetryTimer();
+    // 2. 取消会话目录订阅并释放常驻秘书会话引用。
     if (sessionsListUnsub) {
       try { sessionsListUnsub(); } catch { /* 忽略 */ }
       sessionsListUnsub = null;
@@ -1570,8 +1778,28 @@ NeigeClient.store = (() => {
     releaseSecretaryRetention();
   }
 
+  /**
+   * 面板卸载时调用：只暂停推流并标记未挂载，保留快照与会话引用，下次打开秒开。
+   * @returns {void}
+   */
+  function deactivate() {
+    mounted = false;
+    pauseStream();
+  }
+
+  /**
+   * 激活面板：面板挂载时调用；已有快照时直接续接推流，否则先拉首屏快照。
+   * @returns {Promise<void>} 首屏快照就绪或失败后完成。
+   */
   async function start() {
+    mounted = true;
+    bindVisibility();
     if (started) return;
+    if (state.snapshot && !state.error) {
+      started = true;
+      connectEvents();
+      return;
+    }
     started = true;
     setState({ loading: true, error: null });
     try {
@@ -1584,6 +1812,35 @@ NeigeClient.store = (() => {
     } finally {
       if (started) connectEvents();
     }
+  }
+
+  /**
+   * 手动重试秘书会话挂载：清零退避计数，强制重新 retain；无会话 ID 时重新 ensure。
+   * @returns {void}
+   */
+  function retrySecretary() {
+    clearRetryTimer();
+    retryAttempt = 0;
+    healAttempts = 0;
+    setState({ secretaryError: null });
+    if (!state.secretarySessionId) {
+      void ensureSecretary(false).catch(() => {});
+      return;
+    }
+    syncSecretaryRetention({ force: true });
+  }
+
+  /**
+   * 首屏快照的一次性拉取（不建立 SSE）：设置页/弹窗等非主面板组件也能读到账本，
+   * 但长连接只在工作台面板挂载时才开启。
+   * @returns {Promise<void>} 快照就绪或失败后完成。
+   */
+  async function ensureSnapshot() {
+    if (state.snapshot || bootstrapInflight) return bootstrapInflight;
+    bootstrapInflight = fetchSnapshot().then((data) => applySnapshot(data)).catch(() => {}).finally(() => {
+      bootstrapInflight = null;
+    });
+    return bootstrapInflight;
   }
 
   async function refresh() {
@@ -1616,12 +1873,14 @@ NeigeClient.store = (() => {
         const sid = json.data?.sessionId || null;
         writeCachedSecretaryId(sid);
         if (json.snapshot) applySnapshot(json.snapshot);
+        retryAttempt = 0;
+        healAttempts = 0;
         setState({ secretarySessionId: sid, secretaryLoading: false, secretaryError: null });
         if (sid && hostSessions && !hostSessions.list?.getSnapshot?.()?.byId?.[sid] && typeof hostSessions.refresh === 'function') {
           // 新建或刚恢复的秘书会话若尚未进客户端目录，主动拉一次 list 以便立即 retain。
-          void Promise.resolve(hostSessions.refresh()).then(() => syncSecretaryRetention()).catch(() => {});
+          void Promise.resolve(hostSessions.refresh()).then(() => syncSecretaryRetention({ force: true })).catch(() => {});
         } else {
-          syncSecretaryRetention();
+          syncSecretaryRetention({ force: true });
         }
         if (reset) showToast('已开启新的专属会话');
         return json.data;
@@ -1758,7 +2017,8 @@ NeigeClient.store = (() => {
   function getState() { return state; }
 
   return {
-    subscribe, getState, start, stop, refresh, act, ensureSecretary, clearCachedSecretary, attachSessions, officeName,
+    subscribe, getState, start, stop, deactivate, refresh, act, ensureSecretary, retrySecretary,
+    ensureSnapshot, clearCachedSecretary, attachSessions, officeName,
     toast: showToast, openEditor, openCleanup, openSettings, closeModal,
     openPreview, selectPreviewTab, closePreviewTab, closePreviewDock, togglePreviewDock, togglePreviewFullscreen, reloadPreviewTab,
   };
@@ -1768,7 +2028,9 @@ NeigeClient.useNeige = function useNeige() {
   const [, tick] = useState(0);
   useEffect(() => {
     const unsub = NeigeClient.store.subscribe(() => tick((n) => n + 1));
-    void NeigeClient.store.start();
+    // 只拉一次性首屏快照（不建 SSE）：设置页/弹窗等非主面板组件也可读到账本；
+    // 实时推流由工作台面板挂载时开启、卸载/隐藏即暂停。
+    void NeigeClient.store.ensureSnapshot();
     return unsub;
   }, []);
   const s = NeigeClient.store.getState();
@@ -1777,6 +2039,7 @@ NeigeClient.useNeige = function useNeige() {
     act: NeigeClient.store.act,
     refresh: NeigeClient.store.refresh,
     ensureSecretary: NeigeClient.store.ensureSecretary,
+    retrySecretary: NeigeClient.store.retrySecretary,
     clearCachedSecretary: NeigeClient.store.clearCachedSecretary,
     officeName: NeigeClient.store.officeName(),
     // 注意：toast 消息本身已在 ...s 展开中（字符串或 null），这里必须以 showToast 命名暴露动作，
@@ -3503,17 +3766,19 @@ NeigeClient.Toast = function Toast() {
    * 构造 DSH `sessions.retain` / `uiWorkspace.openSession` 可直接消费的子代理会话目标（SubagentAddress）。
    * @param {object|null|undefined} sub 子代理节点对象（含 sessionId、parentSessionId/parentId、mode）。
    * @param {object|null|undefined} parentRun 所属父 Worker Run（提供 simulated 标记与兜底 parentSessionId）。
-   * @returns {{parentSessionId:string,childSessionId:string,mode:'one-shot'|'continuable'|'unknown'}|string|null} 可打开的目标对象或会话 ID；模拟/外部/缺失 ID 时返回 null。
+   * @returns {{parentSessionId:string,childSessionId:string,mode:'one-shot'|'continuable'|'unknown'}|null}
+   *   可打开的目标对象；模拟/外部/缺 sessionId 或无法确定父会话时返回 null，由调用方向 `sessions.subagentAddress(id)` 反查。
    */
   NeigeClient.buildSubagentSessionTarget = function buildSubagentSessionTarget(sub, parentRun) {
     // 1. 拦截模拟任务、外部无本地会话子代理与缺少 sessionId 的条目。
     if (!sub || !sub.sessionId || sub.simulated || parentRun?.simulated || sub.mode === 'external') return null;
-    // 2. 优先组装完整 SubagentAddress，确保冷子代理与只读 one-shot 子代理均可按父目录路由恢复。
+    // 2. 优先组装完整 SubagentAddress，确保冷子代理与只读 one-shot 子代理均可按父目录路由恢复；
+    //    无法确定父会话或 mode 未识别时交由宿主目录反查 / 统一按 unknown 路由，绝不瞎猜 continuable。
     const parentSessionId = sub.parentSessionId || sub.parentId || parentRun?.sessionId || null;
     const mode = (sub.mode === 'one-shot' || sub.mode === 'continuable' || sub.mode === 'unknown')
       ? sub.mode
-      : 'continuable';
-    if (!parentSessionId) return sub.sessionId;
+      : 'unknown';
+    if (!parentSessionId) return null;
     return {
       parentSessionId,
       childSessionId: sub.sessionId,
@@ -6217,6 +6482,8 @@ NeigeClient.FleetView = function FleetView({ ctx, onSwitchToChat }) {
   const H = NeigeClient.helpers;
   const persona = H.personaOf(snapshot);
   const L = NeigeClient.copy(persona);
+  /** 该轮 Run 的宿主会话是否已被清理（服务端会按 sessionPersistence 校验后标注）。 */
+  const isSessionDead = (run) => Boolean(run && run.sessionAvailable === false && run.sessionId && !run.simulated);
   const allTags = useMemo(() => H.allTagsOf(snapshot), [snapshot]);
   const toggleTag = (tag) => setTagFilter((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
 
@@ -6393,7 +6660,10 @@ NeigeClient.FleetView = function FleetView({ ctx, onSwitchToChat }) {
                   durStr ? h('span', { className: 'ng-muted ng-mono' }, durStr) : null)),
               h('div', { className: 'ng-run-ops', onClick: (e) => e.stopPropagation() },
                 history.length > 0 ? h('button', { className: 'ng-link', onClick: () => setExpandedHistory((p) => ({ ...p, [parent.id]: !p[parent.id] })) }, `历史 ${history.length} 轮 ${showHist ? '▴' : '▾'}`) : null,
-                head.sessionId && !head.simulated ? h('button', { className: 'ng-btn sm', onClick: () => H.openNativeSession(ctx, head.sessionId) }, '进会话 ↗') : null,
+                isSessionDead(head) ? h('span', { className: 'ng-tag', title: `会话 ${head.sessionId} 已从宿主清理` }, '会话已清理') : null,
+                isSessionDead(head)
+                  ? h('button', { className: 'ng-btn primary sm', onClick: () => void act('task.restartError', { taskId: parent.id }).catch(() => {}) }, L.restartError)
+                  : (head.sessionId && !head.simulated ? h('button', { className: 'ng-btn sm', onClick: () => H.openNativeSession(ctx, head.sessionId) }, '进会话 ↗') : null),
                 h('button', { className: 'ng-btn sm', onClick: () => setExpandedRuns((p) => ({ ...p, [head.id]: !p[head.id] })) }, isOpen ? '收起' : '详情'))),
 
             isOpen ? h('div', { className: 'ng-run-detail' },
@@ -6446,17 +6716,19 @@ NeigeClient.FleetView = function FleetView({ ctx, onSwitchToChat }) {
                       h('div', { className: 'ng-grow' },
                         h('strong', null, activeSub ? `${activeSub.code || 'SUB'} · ${activeSub.name}` : parent.title),
                         h('div', { className: 'ng-muted ng-mono' }, `${activeSub ? (activeSub.model || '—') : ngModelLabel(head.observed || head.bound || head.requested)}${ngFormatTokens(inspected.tokens) ? ` · ${ngFormatTokens(inspected.tokens)}` : ''}`)),
-                      !head.simulated && (activeSub ? (NeigeClient.buildSubagentSessionTarget?.(activeSub, head) || activeSub.sessionId) : head.sessionId)
-                        ? h('button', {
-                          className: 'ng-btn sm',
-                          onClick: () => H.openNativeSession(
-                            ctx,
-                            activeSub
-                              ? (NeigeClient.buildSubagentSessionTarget?.(activeSub, head) || activeSub.sessionId)
-                              : head.sessionId,
-                          ),
-                        }, '进会话 ↗')
-                        : null),
+                      isSessionDead(activeSub || head)
+                        ? h('span', { className: 'ng-tag' }, '会话已清理')
+                        : (!head.simulated && (activeSub ? (NeigeClient.buildSubagentSessionTarget?.(activeSub, head) || activeSub.sessionId) : head.sessionId)
+                          ? h('button', {
+                            className: 'ng-btn sm',
+                            onClick: () => H.openNativeSession(
+                              ctx,
+                              activeSub
+                                ? (NeigeClient.buildSubagentSessionTarget?.(activeSub, head) || activeSub.sessionId)
+                                : head.sessionId,
+                            ),
+                          }, '进会话 ↗')
+                          : null)),
                     h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '任务指令'), h('div', { className: 'ng-dc' }, inspected.prompt || '—')),
                     h('div', { className: 'ng-dbox' }, h('div', { className: 'ng-dh' }, '最新回执'), h('div', { className: `ng-dc${inspected.status === 'error' ? ' ng-err-text' : ''}` }, inspected.reply || inspected.errorDetail || '等待回执…'))))
                 : h('div', { className: 'ng-inspector' },
@@ -6470,7 +6742,10 @@ NeigeClient.FleetView = function FleetView({ ctx, onSwitchToChat }) {
                     : null,
                   h('div', { className: 'ng-muted' },
                     '目标目录：', h('span', { className: 'ng-code' }, head.cwd || '无代码仓'),
-                    head.sessionId ? h(React.Fragment, null, ' · 会话：', h('span', { className: 'ng-code' }, head.sessionId)) : null)),
+                    head.sessionId
+                      ? h(React.Fragment, null, ' · 会话：', h('span', { className: 'ng-code' }, head.sessionId),
+                        isSessionDead(head) ? h('span', { className: 'ng-err-text' }, '（已清理）') : null)
+                      : null)),
 
               h('div', { className: 'ng-row' },
                 head.status === 'running' ? h(React.Fragment, null,
@@ -6507,7 +6782,11 @@ NeigeClient.FleetView = function FleetView({ ctx, onSwitchToChat }) {
                 h('span', { className: `ng-tag ${NG_RUN_CLS[old.status] || ''}` }, NG_RUN_STATUS[old.status] || old.status),
                 h('span', { className: 'ng-metric-pill' }, ngModelLabel(old.observed || old.requested)),
                 h('span', { className: 'ng-muted ng-grow ng-truncate' }, old.errorDetail || old.stepNote || ''),
-                old.sessionId && !old.simulated ? h('button', { className: 'ng-link', onClick: () => H.openNativeSession(ctx, old.sessionId) }, '旧会话 ↗') : null))) : null);
+                old.sessionId && !old.simulated
+                  ? (isSessionDead(old)
+                    ? h('span', { className: 'ng-tag' }, '会话已清理')
+                    : h('button', { className: 'ng-link', onClick: () => H.openNativeSession(ctx, old.sessionId) }, '旧会话 ↗'))
+                  : null))) : null);
         })));
 };
 
@@ -6857,12 +7136,14 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
   const {
     snapshot, secretarySessionId, secretarySessionRef, secretaryBusy, secretaryLoading, secretaryError,
     previewTabs, previewOpen, togglePreviewDock, closePreviewDock,
-    act, refresh, ensureSecretary, openCleanup, openSettings,
+    act, refresh, ensureSecretary, retrySecretary, openCleanup, openSettings,
   } = NeigeClient.useNeige();
   const [view, setView] = useState('chat');
   const [selectedActorKey, setSelectedActorKey] = useState(null);
   const [selectedSubId, setSelectedSubId] = useState(null);
   const [workerSessionRef, setWorkerSessionRef] = useState(null);
+  const [workerError, setWorkerError] = useState(null);
+  const [workerRetrySeq, setWorkerRetrySeq] = useState(0);
   const [pixelPrefs, setPixelPrefs] = useState(() => NeigeClient.loadPixelPrefs());
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try { return typeof localStorage !== 'undefined' && localStorage.getItem('neige:railCollapsed:v1') === '1'; } catch { return false; }
@@ -6899,8 +7180,17 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
   const persona = H.personaOf(snapshot);
   const L = NeigeClient.copy(persona);
   const sessions = ctx?.sessions || ctx?.get?.('sessions');
+  // 秘书错误既可能是字符串（ensure 失败）也可能是 {code,message}（retain 分级失败），统一渲染。
+  const secErrorText = typeof secretaryError === 'string' ? secretaryError : (secretaryError?.message || '');
+  const secErrorCode = secretaryError && typeof secretaryError === 'object' ? String(secretaryError.code || '') : '';
 
-  // 1. 进入主面板时若尚无秘书会话 ID，自动 ensure 专属秘书会话；
+  // 1. 面板挂载才开启快照/SSE 推流，面板卸载即暂停（不在未打开内阁时后台空转长连接）。
+  useEffect(() => {
+    void NeigeClient.store.start();
+    return () => NeigeClient.store.deactivate();
+  }, []);
+
+  // 1.1 进入主面板时若尚无秘书会话 ID，自动 ensure 专属秘书会话；
   //    实际 sessions.retain 生命周期由 NeigeClient.store 在插件级常驻保活，切出再切进零重载秒开。
   useEffect(() => {
     if (!secretarySessionId && !secretaryLoading && !secretaryError) {
@@ -6924,18 +7214,27 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
   const selectedSubKey = selectedActor && selectedSub ? `${selectedActor.key}:${selectedSub.id}` : null;
   const activeSessionTarget = useMemo(() => {
     if (selectedSub) {
-      return NeigeClient.buildSubagentSessionTarget
+      const built = NeigeClient.buildSubagentSessionTarget
         ? NeigeClient.buildSubagentSessionTarget(selectedSub, selectedActor?.run)
         : null;
+      if (built) return built;
+      // 缺少父会话信息时向宿主目录反查 SubagentAddress，避免直接传裸 sessionId 触发 retain unknown session。
+      const sid = selectedSub.sessionId;
+      if (!sid || selectedSub.mode === 'external' || selectedSub.simulated) return null;
+      return sessions?.subagentAddress?.(sid) || sid;
     }
     return selectedActor && !selectedActor.simulated ? selectedActor.sessionId : null;
-  }, [selectedActor, selectedSub]);
+  }, [selectedActor, selectedSub, sessions]);
   const workerSid = typeof activeSessionTarget === 'string'
     ? activeSessionTarget
     : (activeSessionTarget?.childSessionId || null);
   const activeSessionKey = typeof activeSessionTarget === 'string'
     ? `wk:${activeSessionTarget}`
     : (activeSessionTarget ? `sub:${activeSessionTarget.parentSessionId}:${activeSessionTarget.childSessionId}:${activeSessionTarget.mode}` : null);
+  /** 该 Worker / 子代理对应的会话是否已被宿主清理（服务端 sessionAvailable=false 时不再盲目挂载）。 */
+  const activeWorkerRun = selectedActor?.run || null;
+  const activeSessionMissing = activeWorkerRun?.sessionAvailable === false
+    || (selectedSub && selectedSub.sessionAvailable === false);
 
   useEffect(() => {
     if (selectedActorKey && !selectedActor) {
@@ -6947,23 +7246,37 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
   }, [selectedActorKey, selectedActor, selectedSubId, selectedSub]);
 
   useEffect(() => {
-    if (!activeSessionKey || !activeSessionTarget || !sessions || typeof sessions.retain !== 'function') {
+    if (!activeSessionKey || !activeSessionTarget || activeSessionMissing || !sessions || typeof sessions.retain !== 'function') {
       setWorkerSessionRef(null);
-      return;
+      setWorkerError(null);
+      return undefined;
     }
     const ac = new AbortController();
+    let cancelled = false;
     let ref = null;
+    setWorkerSessionRef(null);
+    setWorkerError(null);
     try {
       ref = sessions.retain(activeSessionTarget, { source: 'neigeWorkerInspect', signal: ac.signal });
-      setWorkerSessionRef(ref);
-    } catch {
-      setWorkerSessionRef(null);
+    } catch (err) {
+      setWorkerError({ code: String(err?.code || 'session/retain-failed'), message: String(err?.message || err) });
+      return undefined;
     }
+    // 只有 ref.ready 成功后才挂载原生会话；失败则显示真实错误码，绝不渲染空白对话。
+    Promise.resolve(ref.ready).then(() => {
+      if (cancelled || ac.signal.aborted) return;
+      setWorkerSessionRef(ref);
+    }).catch((err) => {
+      if (cancelled || ac.signal.aborted) return;
+      setWorkerSessionRef(null);
+      setWorkerError({ code: String(err?.code || 'session/open-failed'), message: String(err?.message || err) });
+    });
     return () => {
+      cancelled = true;
       ac.abort();
       try { ref?.release?.(); } catch { /* 忽略释放异常 */ }
     };
-  }, [activeSessionKey, sessions]);
+  }, [activeSessionKey, activeSessionTarget, activeSessionMissing, sessions, workerRetrySeq]);
 
   // 2.2 Esc 快捷键分层返回：正在查看子代理时先退回上级 Worker，在 Worker 时退回主秘书会话（不干扰弹窗）。
   useEffect(() => {
@@ -7253,12 +7566,15 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
 
           h('div', { className: 'ng-chat-host', 'data-hidden': Boolean(activeWorkerInPixel) ? 'true' : 'false' },
             sessionRef && typeof SessionProvider === 'function' && typeof renderSlot === 'function'
-              ? h(SessionProvider, { session: sessionRef }, renderSlot('neige.conversation', {}))
+              // 秘书会话也按 sessionId 加 key：换会话（reset/重建）时强制重挂，与 Worker 路径保持一致。
+              ? h('div', { className: 'ng-chat-host', key: secretarySessionId || 'secretary' },
+                h(SessionProvider, { session: sessionRef }, renderSlot('neige.conversation', {})))
               : h('div', { className: 'ng-empty-box', style: { margin: 'auto' } },
                 secretaryError
                   ? h(React.Fragment, null,
-                    h('span', { className: 'ng-err-text' }, `会话初始化失败：${secretaryError}`),
-                    h('button', { className: 'ng-btn primary sm', onClick: () => void ensureSecretary(false).catch(() => {}) }, '重试'))
+                    h('span', { className: 'ng-err-text' }, `会话初始化失败：${secErrorText}`),
+                    secErrorCode ? h('span', { className: 'ng-muted ng-mono' }, secErrorCode) : null,
+                    h('button', { className: 'ng-btn primary sm', onClick: () => retrySecretary() }, '重试'))
                   : h('span', { className: 'ng-muted' }, L.connecting))),
 
           // 方案 A：点中 Worker 或下级子代理小人后，在 dock 面板内原地切换为内阁状态条 + 完整 DSH 原生会话
@@ -7278,15 +7594,32 @@ NeigeClient.NeigeMainPage = function NeigeMainPage({ SessionProvider, renderSlot
                 h(SessionProvider, { session: workerSessionRef }, renderSlot('neige.worker.conversation', {})))
               : h('div', { className: 'ng-view-scroll' },
                 h('div', { className: 'ng-card', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
-                  h('div', { className: 'ng-muted' }, selectedSub
-                    ? (activeWorkerInPixel.simulated
-                      ? '演示模拟子代理（无真实后端会话）；在真实派发的子代理上点击即可直接嵌入完整 DSH 原生会话。'
-                      : (selectedSub.mode === 'external'
-                        ? '该子代理为外部执行器，无本地可挂载会话。'
-                        : '该子代理尚未建立本地会话或正在初始化连接…'))
-                    : (activeWorkerInPixel.simulated
-                      ? '演示模拟任务（无真实后端会话）；在真实派发任务上点击小人即可直接嵌入完整 DSH 原生会话与输入框。'
-                      : '该任务尚未建立原生会话或正在初始化连接…')),
+                  activeSessionMissing
+                    ? h(React.Fragment, null,
+                      h('div', { className: 'ng-err-text' }, '会话已清理'),
+                      h('div', { className: 'ng-muted' }, '该 Worker 的原始会话已从宿主机删除，无法再查看历史对话；可直接重新派发继续这项工作。'),
+                      h('button', {
+                        className: 'ng-btn primary sm',
+                        onClick: () => {
+                          const taskId = activeWorkerInPixel.taskId || activeWorkerInPixel.run?.taskId;
+                          if (taskId) void act('task.restartError', { taskId }).catch(() => {});
+                        },
+                      }, L.restartError))
+                    : h(React.Fragment, null,
+                      workerError
+                        ? h(React.Fragment, null,
+                          h('div', { className: 'ng-err-text' }, `会话挂载失败：${workerError.message}`),
+                          h('div', { className: 'ng-muted ng-mono' }, workerError.code),
+                          h('button', { className: 'ng-btn primary sm', onClick: () => setWorkerRetrySeq((n) => n + 1) }, '重试'))
+                        : h('div', { className: 'ng-muted' }, selectedSub
+                          ? (activeWorkerInPixel.simulated
+                            ? '演示模拟子代理（无真实后端会话）；在真实派发的子代理上点击即可直接嵌入完整 DSH 原生会话。'
+                            : (selectedSub.mode === 'external'
+                              ? '该子代理为外部执行器，无本地可挂载会话。'
+                              : '该子代理尚未建立本地会话或正在初始化连接…'))
+                          : (activeWorkerInPixel.simulated
+                            ? '演示模拟任务（无真实后端会话）；在真实派发任务上点击小人即可直接嵌入完整 DSH 原生会话与输入框。'
+                            : '该任务尚未建立原生会话或正在初始化连接…'))),
                   (selectedSub ? (selectedSub.prompt || selectedSub.label) : activeWorkerInPixel.run?.prompt)
                     ? h('div', { className: 'ng-dbox' },
                       h('div', { className: 'ng-dh' }, selectedSub ? '子代理任务' : '派单指令'),
@@ -8177,10 +8510,10 @@ NeigeClient.plugin = {
       return () => style.remove();
     }, '@local/dsh-neige:styles');
 
-    // 2. 启动共享 store 与插件级常驻秘书会话保活（热重载/卸载时自动关闭 SSE 并释放会话引用）。
+    // 2. 绑定宿主 sessions 服务（目录订阅 + 秘书会话保活）；SSE 推流由工作台面板挂载时按需开启，
+    //    面板关闭或页面隐藏即暂停，绝不在未打开内阁时后台空转长连接。
     ctx.effect(() => {
       NeigeClient.store.attachSessions(ctx.sessions || ctx.get?.('sessions') || null);
-      void NeigeClient.store.start();
       return () => NeigeClient.store.stop();
     }, '@local/dsh-neige:store');
 

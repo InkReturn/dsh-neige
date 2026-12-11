@@ -80,10 +80,10 @@ NeigeClient.plugin = {
       return () => style.remove();
     }, '@local/dsh-neige:styles');
 
-    // 2. 启动共享 store 与插件级常驻秘书会话保活（热重载/卸载时自动关闭 SSE 并释放会话引用）。
+    // 2. 绑定宿主 sessions 服务（目录订阅 + 秘书会话保活）；SSE 推流由工作台面板挂载时按需开启，
+    //    面板关闭或页面隐藏即暂停，绝不在未打开内阁时后台空转长连接。
     ctx.effect(() => {
       NeigeClient.store.attachSessions(ctx.sessions || ctx.get?.('sessions') || null);
-      void NeigeClient.store.start();
       return () => NeigeClient.store.stop();
     }, '@local/dsh-neige:store');
 
